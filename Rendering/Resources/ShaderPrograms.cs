@@ -45,11 +45,13 @@ internal static class ShaderPrograms
             
             uniform mat4 uMVP;
             uniform mat4 uModel;
+            uniform mat4 uView;
             
             out vec3 vNormal;
             out vec3 vPosition;
             out vec2 vTexCoord;
             out vec4 vColor;
+            out vec2 vEnvironmentUv;
             
             void main()
             {
@@ -58,6 +60,9 @@ internal static class ShaderPrograms
                 vPosition = aPosition;
                 vTexCoord = aTexCoord;
                 vColor = aColor;
+                // Preview the generated reflection coordinates from view-space normals.
+                vec3 viewNormal = normalize(mat3(uView) * vNormal);
+                vEnvironmentUv = (viewNormal.xy * vec2(1.0, -1.0) + vec2(1.0)) * 0.5;
             }
         ";
 
@@ -67,6 +72,7 @@ internal static class ShaderPrograms
             in vec3 vPosition;
             in vec2 vTexCoord;
             in vec4 vColor;
+            in vec2 vEnvironmentUv;
             
             uniform vec3 uLightDir;
             uniform vec3 uFillLightDir;
@@ -80,6 +86,7 @@ internal static class ShaderPrograms
             uniform int uTextureAddressT;
             uniform bool uLightingEnabled;
             uniform bool uDecalTexture;
+            uniform bool uTextureGenerated;
             uniform float uOpacity;
             uniform vec2 uTextureOffset;
             
@@ -109,6 +116,7 @@ internal static class ShaderPrograms
                 {
                     vec2 texels = vec2(textureSize(uTexture, 0));
                     vec2 uv = (vTexCoord + vec2(0.5) + uTextureOffset) / texels;
+                    if (uTextureGenerated) uv = vEnvironmentUv;
                     uv.x = addressCoordinate(uv.x, texels.x, uTextureAddressS);
                     uv.y = addressCoordinate(uv.y, texels.y, uTextureAddressT);
                     texColor = texture(uTexture, uv);

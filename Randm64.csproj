@@ -32,6 +32,7 @@
     <Content Include="ThirdParty\AssimpNet-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Tools\RomCorruptor\*.py" CopyToOutputDirectory="PreserveNewest" />
     <Compile Remove="Tests\**\*.cs" />
+    <Compile Remove="output\**\*.cs" />
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
   </ItemGroup>

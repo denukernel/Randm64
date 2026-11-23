@@ -20,5 +20,6 @@ public struct DrawCall
     public TextureAddressMode TextureAddressT;
     public bool LightingEnabled;
     public bool DecalTexture;
+    public bool TextureGenerated;
     public float Opacity;
 }

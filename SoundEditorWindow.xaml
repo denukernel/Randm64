@@ -16,6 +16,17 @@
                 <Button Content="Sound bank inspector" Click="SoundBanks_Click" HorizontalAlignment="Left" Padding="8,4"/>
                 <TextBlock Text="🔊 SM64 Sound &amp; SFX Editor" FontSize="18" FontWeight="Bold" Foreground="#D45B0A"/>
                 <TextBlock Text="Browse extracted sample folders, inspect file metadata, preview and replace PCM samples." FontSize="11" Foreground="#CCCCCC" Margin="0,2,0,0"/>
+                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                    <TextBlock Text="usage region:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="UsageRegion" Width="70" SelectionChanged="UsageRegion_Changed">
+                        <ComboBoxItem Content="us" IsSelected="True"/>
+                        <ComboBoxItem Content="jp"/>
+                        <ComboBoxItem Content="eu"/>
+                        <ComboBoxItem Content="sh"/>
+                        <ComboBoxItem Content="cn"/>
+                    </ComboBox>
+                    <Button Content="refresh usage" Click="RefreshUsage_Click" Margin="8,0,0,0" Padding="8,3"/>
+                </StackPanel>
                 <TextBlock Text="Filter sample filenames in this folder:" Foreground="#CCCCCC" Margin="0,8,0,0"/>
                 <TextBox x:Name="SampleSearch" TextChanged="SampleSearch_Changed" Margin="0,8,0,0" Padding="5" ToolTip="Filter sample filenames in the selected folder"/>
             </StackPanel>
@@ -39,9 +50,9 @@
                 <ListBox x:Name="SampleListBox" SelectionChanged="SampleListBox_SelectionChanged" Background="#252526" Foreground="White" BorderBrush="Transparent">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
-                            <StackPanel Orientation="Horizontal" Margin="2">
-                                <TextBlock Text="🎵 " Foreground="#D45B0A"/>
+                            <StackPanel Margin="2" ToolTip="{Binding Usage.Details}">
                                 <TextBlock Text="{Binding Name}"/>
+                                <TextBlock Text="{Binding Usage.Label}" Foreground="{Binding Usage.Color}" FontSize="10"/>
                             </StackPanel>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
@@ -62,6 +73,10 @@
 
                         <TextBlock Text="File Path:" FontSize="11" Foreground="#CCCCCC"/>
                         <TextBlock x:Name="FilePathTextBlock" Text="-" FontSize="10" TextWrapping="Wrap" Margin="0,2,0,15" Foreground="#999999"/>
+
+                        <TextBlock Text="sample usage:" FontSize="11" Foreground="#CCCCCC"/>
+                        <TextBlock x:Name="UsageLabelText" FontWeight="Bold" TextWrapping="Wrap" Margin="0,4,0,6"/>
+                        <TextBlock x:Name="UsageDetailsText" FontSize="11" TextWrapping="Wrap" Foreground="#CCCCCC" Margin="0,0,0,15"/>
 
                         <TextBlock x:Name="SampleInfoText" TextWrapping="Wrap" Foreground="#B5CEA8" Margin="0,0,0,8"/>
                         <Border Background="#2D2D30" CornerRadius="4" Padding="8" Margin="0,5,0,0">

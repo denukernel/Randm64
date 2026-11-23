@@ -335,15 +335,22 @@ public partial class GeometryRenderer
             {
                 var facing = _cameraPosition - _cameraTarget;
                 if (facing.LengthSquared < 0.001f) facing = new Vector3(0.3f, 0.2f, -1);
-                facing.Normalize();
-                var bounds = ActorModelLoader.GetPreviewBounds(_visualMesh, _activeAnimation, facing);
-                var center = (bounds.Min + bounds.Max) / 2;
-                float distance = MathF.Max(80, (bounds.Max - bounds.Min).Length * 1.4f);
-                SetCameraPositionAndTarget(center + facing * distance, center);
-                _frameActorRequested = false;
-                _animationPoseDirty = true;
+                FrameActorPreview(facing);
             }
-            if (!LevelNavigationEnabled && _activeAnimation != null && KeyboardState.IsKeyPressed(Keys.Space))
+            if (ActorViewerEnabled && IsFocused)
+            {
+                if (KeyboardState.IsKeyPressed(Keys.F)) FrameActorPreview(new Vector3(0.4f, 0.25f, 1));
+                if (_activeAnimation != null)
+                {
+                    int delta = (KeyboardState.IsKeyPressed(Keys.Right) ? 1 : 0) - (KeyboardState.IsKeyPressed(Keys.Left) ? 1 : 0);
+                    if (delta != 0 || KeyboardState.IsKeyPressed(Keys.Home))
+                    {
+                        _animationPlaying = false;
+                        SeekAnimationFrame(delta == 0 ? _activeAnimation.StartFrame : _currentFrame + delta);
+                    }
+                }
+            }
+            if (IsFocused && !LevelNavigationEnabled && _activeAnimation != null && KeyboardState.IsKeyPressed(Keys.Space))
                 _animationPlaying = !_animationPlaying;
             if (_activeAnimation != null && _animationPlaying)
             {
@@ -353,6 +360,8 @@ public partial class GeometryRenderer
                 {
                     _frameTimer -= steps;
                     _currentFrame = _activeAnimation.AdvanceFrame(_currentFrame, steps, LoopAnimationPreview);
+                    if (_activeAnimation.Segments.Count > 0 && !LoopAnimationPreview && _currentFrame == _activeAnimation.FrameCount - 1)
+                        _animationPlaying = false;
                     _animationPoseDirty = true;
                 }
             }
@@ -451,7 +460,7 @@ public partial class GeometryRenderer
             // Handle camera rotation with RIGHT mouse button
             if (MouseState.IsButtonDown(MouseButton.Right))
             {
-                float sensitivity = CameraRotationSensitivity * (LevelNavigationEnabled ? 10 : 1);
+                float sensitivity = CameraRotationSensitivity * 10;
             if (LevelNavigationEnabled && (KeyboardState.IsKeyDown(Keys.LeftControl) || KeyboardState.IsKeyDown(Keys.RightControl))) sensitivity *= 0.25f;
                 _cameraYaw += MouseState.Delta.X * sensitivity;
                 _cameraPitch -= MouseState.Delta.Y * sensitivity;

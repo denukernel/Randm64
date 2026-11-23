@@ -21,6 +21,7 @@ internal static class VisualMeshRenderer
             int mvpLocation = GL.GetUniformLocation(_visualShaderProgram, "uMVP");
             GL.UniformMatrix4(mvpLocation, false, ref mvp);
             GL.UniformMatrix4(GL.GetUniformLocation(_visualShaderProgram, "uModel"), false, ref model);
+            GL.UniformMatrix4(GL.GetUniformLocation(_visualShaderProgram, "uView"), false, ref _view);
             GL.Uniform2(GL.GetUniformLocation(_visualShaderProgram, "uTextureOffset"), textureOffset);
             
             int lightDirLocation = GL.GetUniformLocation(_visualShaderProgram, "uLightDir");
@@ -49,6 +50,7 @@ internal static class VisualMeshRenderer
                 GL.Uniform1(addressTLocation, (int)drawCall.TextureAddressT);
                 GL.Uniform1(lightingLocation, drawCall.LightingEnabled ? 1 : 0);
                 GL.Uniform1(decalLocation, drawCall.DecalTexture ? 1 : 0);
+                GL.Uniform1(GL.GetUniformLocation(_visualShaderProgram, "uTextureGenerated"), drawCall.TextureGenerated ? 1 : 0);
                 GL.Uniform1(GL.GetUniformLocation(_visualShaderProgram, "uOpacity"), drawCall.Opacity);
                 if (drawCall.TextureId > 0)
                 {

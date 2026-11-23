@@ -5,6 +5,7 @@ internal sealed class MusicInstrumentResolver
     private readonly string _projectRoot;
     private readonly Sm64SoundBank _soundBank;
     private readonly Dictionary<string, string> _sequenceBankCache;
+    internal string? PreviewBankId { get; set; }
     public MusicInstrumentResolver(string root, Sm64SoundBank bank, Dictionary<string, string> cache) { _projectRoot = root; _soundBank = bank; _sequenceBankCache = cache; }
         internal string GetInstrumentName(string m64Path, byte sm64Inst)
         {
@@ -306,7 +307,7 @@ internal sealed class MusicInstrumentResolver
         {
             try
             {
-                return _soundBank.Resolve(GetBankIdForSequence(m64Path), instrument, pitch,
+                return _soundBank.Resolve(PreviewBankId ?? GetBankIdForSequence(m64Path), instrument, pitch,
                     Sm64SoundBank.GetVersionForSequence(m64Path));
             }
             catch (Exception ex)
@@ -314,11 +315,5 @@ internal sealed class MusicInstrumentResolver
                 Console.WriteLine($"Error resolving SM64 instrument: {ex.Message}");
                 return null;
             }
-        }
-        internal string GetSamplePathForInstrument(string m64Path, byte sm64Inst, byte pitch, out double tuning)
-        {
-            var instrument = ResolveInstrument(m64Path, sm64Inst, pitch);
-            tuning = instrument?.Tuning ?? 0;
-            return instrument?.SamplePath ?? string.Empty;
         }
 }

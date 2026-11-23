@@ -108,8 +108,8 @@ namespace Sm64DecompLevelViewer
                 new M64CorruptionModeItem { Id = 35, Name = "Stereo Mirror", Description = "Mirrors existing pan commands between left and right.", IsNew = true },
                 new M64CorruptionModeItem { Id = 36, Name = "Double Tempo", Description = "Doubles existing tempo commands, clamped to 48 through 240 BPM.", IsNew = true },
                 new M64CorruptionModeItem { Id = 37, Name = "Half Tempo", Description = "Halves existing tempo commands, clamped to 48 through 240 BPM.", IsNew = true },
-                new M64CorruptionModeItem { Id = 38, Name = "Minor Third Harmony (+3)", Description = "Duplicates selected notes at the same time, three semitones higher. Uses additional layers or channels; unsupported sequences are rejected without changing the file.", IsNew = true },
-                new M64CorruptionModeItem { Id = 39, Name = "Minor Third Harmony (-3)", Description = "Duplicates selected notes at the same time, three semitones lower. Uses additional layers or channels; notes below pitch 3 and unsupported sequences are rejected without changing the file.", IsNew = true }
+                new M64CorruptionModeItem { Id = 38, Name = "Minor Third Harmony (+3)", Description = "Duplicates selected notes three semitones higher where safe layers or channels are available. Skipped notes are listed in the run report.", IsNew = true },
+                new M64CorruptionModeItem { Id = 39, Name = "Minor Third Harmony (-3)", Description = "Duplicates selected notes three semitones lower where safe layers or channels are available. Skipped notes are listed in the run report.", IsNew = true }
             };
 
             foreach (var item in allModes)
@@ -169,6 +169,8 @@ namespace Sm64DecompLevelViewer
                         Modes.Where(m => m.IsEnabled).Select(m => m.Id), intensity, seed, _musicEditor.Read(), HarmonyBuilder.Apply);
                     data = result.Data;
                     effectSummary = $"{result.ChangedBytes} bytes changed. ";
+                    if (result.HarmonySkipped > 0)
+                        effectSummary += $"{result.HarmonySkipped} harmony notes skipped. ";
                     if (result.ModesWithoutTargets.Length > 0)
                         effectSummary += "No applicable commands: " + string.Join(", ", result.ModesWithoutTargets.Select(id => Modes.Single(m => m.Id == id).Name)) + ". ";
                     if (result.ChangedBytes == 0)

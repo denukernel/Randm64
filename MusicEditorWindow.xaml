@@ -83,7 +83,12 @@
                 <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,6,0,0">
                     <Button x:Name="PlayPauseButton" Click="PlayPauseButton_Click" ToolTip="Play / pause (Space)" Margin="2" Background="#107C41" Foreground="White" BorderThickness="0" Padding="12,6" FontSize="12">▶ Play</Button>
                     <Button Click="StopButton_Click" ToolTip="Stop" Margin="2" Background="#D13438" Foreground="White" BorderThickness="0" Padding="12,6" FontSize="12">■ Stop</Button>
-                    <CheckBox x:Name="UseSm64InstrumentsCheckBox" IsChecked="True" Content="Use SM64 Instruments" Foreground="#CCCCCC" Margin="10,0,15,0" VerticalAlignment="Center" ToolTip="Checked: preview with the project SM64 instruments and samples. Unchecked: preview with Windows General MIDI. Missing game samples fall back to MIDI."/>
+                    <CheckBox x:Name="UseSm64InstrumentsCheckBox" IsChecked="True" Content="Use SM64 Instruments" Foreground="#CCCCCC" Margin="10,0,15,0" VerticalAlignment="Center" ToolTip="Checked: preview with the project SM64 instruments and samples. Unchecked: preview with Windows General MIDI. When Sequence default is selected, missing game samples fall back to MIDI."/>
+                    <TextBlock Text="Preview bank:" Foreground="#CCCCCC" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <ComboBox x:Name="PreviewBankSelector" Width="165" VerticalAlignment="Center" IsEnabled="False"
+                              AutomationProperties.Name="Preview sound bank"
+                              ToolTipService.ShowOnDisabled="True"
+                              ToolTip="Use a different SM64 bank for preview. Notes without a sample in that bank are silent. Requires Use SM64 Instruments."/>
                     
                     <TextBlock Text="Playback Mode:" Foreground="#CCCCCC" VerticalAlignment="Center" Margin="10,0,5,0"/>
                     <ComboBox x:Name="PlaybackModeComboBox" SelectionChanged="PlaybackModeComboBox_SelectionChanged" Width="140" Background="#333337" Foreground="Black" BorderBrush="#3F3F46" VerticalAlignment="Center" SelectedIndex="0">

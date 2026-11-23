@@ -70,7 +70,7 @@ internal static class VisualMeshUploader
             bool lastBlend = false;
             var lastAddressS = TextureAddressMode.Repeat;
             var lastAddressT = TextureAddressMode.Repeat;
-            bool lastLighting = true, lastDecal = false;
+            bool lastLighting = true, lastDecal = false, lastGenerated = false;
             float lastOpacity = -1;
             DrawCall? currentDrawCall = null;
 
@@ -83,7 +83,7 @@ internal static class VisualMeshUploader
                 if (tri.TextureName != lastTexture || tri.ShadeLightSymbol != lastShade ||
                     tri.BlendTextureWithShade != lastBlend || tri.TextureAddressS != lastAddressS ||
                     tri.TextureAddressT != lastAddressT || tri.LightingEnabled != lastLighting ||
-                    tri.DecalTexture != lastDecal || tri.Opacity != lastOpacity || currentDrawCall == null)
+                    tri.DecalTexture != lastDecal || tri.TextureGenerated != lastGenerated || tri.Opacity != lastOpacity || currentDrawCall == null)
                 {
                     if (currentDrawCall != null) _drawCalls.Add(currentDrawCall.Value);
 
@@ -114,7 +114,7 @@ internal static class VisualMeshUploader
                         Color = fallbackColor,
                         BlendTextureWithShade = tri.BlendTextureWithShade,
                         TextureAddressS = tri.TextureAddressS, TextureAddressT = tri.TextureAddressT,
-                        LightingEnabled = tri.LightingEnabled, DecalTexture = tri.DecalTexture, Opacity = tri.Opacity
+                        TextureGenerated = tri.TextureGenerated, LightingEnabled = tri.LightingEnabled, DecalTexture = tri.DecalTexture, Opacity = tri.Opacity
                     };
                     lastTexture = tri.TextureName;
                     lastShade = tri.ShadeLightSymbol;
@@ -123,6 +123,7 @@ internal static class VisualMeshUploader
                     lastAddressT = tri.TextureAddressT;
                     lastLighting = tri.LightingEnabled;
                     lastDecal = tri.DecalTexture;
+                    lastGenerated = tri.TextureGenerated;
                     lastOpacity = tri.Opacity;
                 }
 
@@ -154,7 +155,7 @@ internal static class VisualMeshUploader
                     TextureAddressS = currentDrawCall.Value.TextureAddressS,
                     TextureAddressT = currentDrawCall.Value.TextureAddressT,
                     LightingEnabled = currentDrawCall.Value.LightingEnabled,
-                    DecalTexture = currentDrawCall.Value.DecalTexture,
+                    TextureGenerated = currentDrawCall.Value.TextureGenerated, DecalTexture = currentDrawCall.Value.DecalTexture,
                     Opacity = currentDrawCall.Value.Opacity
                 };
             }

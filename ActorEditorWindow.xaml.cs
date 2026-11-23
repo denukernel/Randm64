@@ -19,8 +19,9 @@ namespace Sm64DecompLevelViewer
         private readonly string _projectRoot;
         private readonly AppSettings _settings;
         private string? _selectedActor;
-        private GeometryRenderer? _renderer;
+        private volatile GeometryRenderer? _renderer;
         private volatile bool _isClosing;
+        private bool _closeReady;
         private List<ActorTextureItem> _textures = new();
         private List<MarioAnimation> _actorAnimations = new();
         private MarioAnimation? _selectedAnimation;
@@ -32,17 +33,26 @@ namespace Sm64DecompLevelViewer
         {
             InitializeComponent();
             _projectRoot = projectRoot;
+            PreviewHost.Child = _viewportPanel;
+            _viewportPanel.Resize += (_, _) =>
+            {
+                var renderer = _renderer;
+                int width = _viewportPanel.ClientSize.Width, height = _viewportPanel.ClientSize.Height;
+                if (renderer != null) renderer.QueueMeshAction(() => ResizeViewport(renderer, width, height, _embeddedPreview));
+            };
             
             var settingsService = new SettingsService();
             _settings = settingsService.LoadSettings();
 
             _animationUiTimer.Tick += (_, _) =>
             {
-                if (_renderer == null || _selectedAnimation == null) return;
+                var renderer = _renderer;
+                if (renderer == null || _selectedAnimation == null) return;
+                _previewPlaying = renderer.AnimationPlaying;
                 _syncAnimationControls = true;
-                AnimationFrameSlider.Value = _renderer.AnimationFrame;
-                AnimationFrameText.Text = $"Frame {_renderer.AnimationFrame + 1} / {_selectedAnimation.FrameCount}";
-                PlayAnimButton.Content = _renderer.AnimationPlaying ? "Pause" : "Play";
+                AnimationFrameSlider.Value = renderer.AnimationFrame;
+                UpdateAnimationFrameText(renderer.AnimationFrame);
+                PlayAnimButton.Content = renderer.AnimationPlaying ? "Pause" : "Play";
                 _syncAnimationControls = false;
             };
 
@@ -83,7 +93,9 @@ namespace Sm64DecompLevelViewer
                     }
                 }
 
-                ActorsListBox.ItemsSource = actorList.OrderBy(x => x).ToList();
+                _actors = actorList.OrderBy(x => x).ToList();
+                ActorsListBox.ItemsSource = _actors;
+                ActorSearch_Changed(this, new TextChangedEventArgs(TextBox.TextChangedEvent, UndoAction.None));
             }
             catch (Exception ex)
             {
@@ -91,8 +103,9 @@ namespace Sm64DecompLevelViewer
             }
         }
 
-        private void ActorsListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        private async void ActorsListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            ++_previewGeneration;
             if (_renderer != null && _selectedActor != ActorsListBox.SelectedItem as string)
             {
                 _renderer.RequestCloseThreadSafe();
@@ -106,6 +119,17 @@ namespace Sm64DecompLevelViewer
                 ActorPathText.Text = "";
                 Open3DButton.IsEnabled = false;
                 TexturesListBox.ItemsSource = null;
+                _actorAnimations.Clear();
+                AnimationComboBox.ItemsSource = null;
+                _selectedAnimation = null;
+                MarioAnimationsPanel.Visibility = Visibility.Collapsed;
+                MarioPlaybackPanel.Visibility = Visibility.Collapsed;
+                AnimationAvailabilityText.Text = "";
+                MarioColorsPanel.Visibility = Visibility.Collapsed;
+                ActorVariantPanel.Visibility = Visibility.Collapsed;
+                SpriteFacingPanel.Visibility = Visibility.Collapsed;
+                EmbeddedPreviewButton.IsEnabled = false;
+                PreviewStatus.Text = "Select an actor to preview";
                 return;
             }
 
@@ -113,6 +137,8 @@ namespace Sm64DecompLevelViewer
             string actorDir = Path.Combine(_projectRoot, "actors", _selectedActor);
             ActorPathText.Text = actorDir;
             Open3DButton.IsEnabled = true;
+            EmbeddedPreviewButton.IsEnabled = true;
+            LoadActorVariants(reset: true);
             LoadActorAnimations();
 
             if (_selectedActor == "mario")
@@ -126,6 +152,7 @@ namespace Sm64DecompLevelViewer
             }
 
             LoadActorTextures(actorDir);
+            if (_previewRequested) await StartPreviewAsync(_embeddedPreview);
         }
 
         private void LoadActorTextures(string actorDir)
@@ -192,94 +219,6 @@ namespace Sm64DecompLevelViewer
             }
         }
 
-        private void Open3D_Click(object sender, RoutedEventArgs e)
-        {
-            if (string.IsNullOrEmpty(_selectedActor)) return;
-
-            try
-            {
-                VisualMesh visualMesh = ActorModelLoader.Load(_projectRoot, _selectedActor);
-
-                // Frame the assembled idle pose rather than the unrotated bind skeleton.
-                var previewAnimation = _selectedAnimation;
-                new AnimationParser().ApplyFrame(visualMesh, previewAnimation, previewAnimation?.StartFrame ?? 0);
-                bool loopAnimation = LoopAnimationCheckBox.IsChecked == true;
-                float animationSpeed = (float)AnimationSpeedSlider.Value;
-
-                // If renderer is already open, close it
-                if (_renderer != null)
-                {
-                    try { _renderer.RequestCloseThreadSafe(); } catch { }
-
-                    _renderer = null;
-                }
-
-                var nativeWindowSettings = new NativeWindowSettings()
-                {
-                    Size = new Vector2i(800, 600),
-                    Title = $"Actor View - {_selectedActor} | [W][A][S][D] Move | [Right-Click] Rotate",
-                    Flags = OpenTK.Windowing.Common.ContextFlags.Default,
-                    Profile = OpenTK.Windowing.Common.ContextProfile.Core,
-                };
-
-                var gameWindowSettings = new GameWindowSettings()
-                {
-                    UpdateFrequency = 60.0
-                };
-
-                var rendererThread = new System.Threading.Thread(() =>
-                {
-                    using var renderer = new GeometryRenderer(gameWindowSettings, nativeWindowSettings, _projectRoot);
-                    _renderer = renderer;
-                    if (_isClosing) { _renderer = null; return; }
-                    renderer.CameraMoveSpeed = _settings.CameraMoveSpeed;
-                    renderer.CameraRotationSensitivity = _settings.CameraRotationSpeed;
-                    
-                    renderer.LoadVisualMesh(visualMesh);
-                    renderer.UseActorLighting = true;
-                    renderer.LoopAnimationPreview = loopAnimation;
-                    renderer.AnimationSpeed = animationSpeed;
-
-                    // Frame camera nicely on actor model
-                    if (visualMesh.Vertices.Count > 0)
-                    {
-                        float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue;
-                        float maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
-                        foreach (var v in visualMesh.Vertices)
-                        {
-                            if (v.X < minX) minX = v.X;
-                            if (v.X > maxX) maxX = v.X;
-                            if (v.Y < minY) minY = v.Y;
-                            if (v.Y > maxY) maxY = v.Y;
-                            if (v.Z < minZ) minZ = v.Z;
-                            if (v.Z > maxZ) maxZ = v.Z;
-                        }
-                        var center = new Vector3((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f);
-                        float size = (new Vector3(maxX - minX, maxY - minY, maxZ - minZ)).Length;
-                        float distance = MathF.Max(size * 1.3f, 150f);
-                        var camPos = center + new Vector3(distance * 0.45f, distance * 0.25f, distance * 1.5f);
-                        renderer.SetCameraPositionAndTarget(camPos, center);
-                    }
-
-                    if (previewAnimation != null)
-                    {
-                        renderer.SetActiveAnimation(previewAnimation);
-                    }
-                    renderer.Run();
-                    if (ReferenceEquals(_renderer, renderer)) _renderer = null;
-                });
-
-                rendererThread.SetApartmentState(System.Threading.ApartmentState.STA);
-                rendererThread.IsBackground = true;
-                rendererThread.Name = "Actor viewport";
-                rendererThread.Start();
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show($"Error starting 3D viewport:\n{ex.Message}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
-        }
-
         private void ReplaceTexture_Click(object sender, RoutedEventArgs e)
         {
             var button = sender as Button;
@@ -306,7 +245,8 @@ namespace Sm64DecompLevelViewer
                     // If renderer is open, update visual mesh texture maps and reload OpenGL cache
                     if (_renderer != null)
                     {
-                        var newMesh = ActorModelLoader.Load(_projectRoot, _selectedActor);
+                        var newMesh = ActorModelLoader.Load(_projectRoot, _selectedActor, _actorGeoLayout, _actorSwitchSelections);
+                        if (SpriteFacingCheckBox.IsChecked == true) ActorSpritePreview.FaceCamera(newMesh);
                         _renderer.LoadVisualMeshThreadSafe(newMesh);
                         _renderer.ReloadTexturesThreadSafe();
                     }
@@ -320,9 +260,11 @@ namespace Sm64DecompLevelViewer
             }
         }
 
-        private void ActorEditorWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+        private async void ActorEditorWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
         {
+            if (_isClosing) { e.Cancel = !_closeReady; return; }
             _isClosing = true;
+            ++_previewGeneration;
             _animationUiTimer.Stop();
             if (_renderer != null)
             {
@@ -330,6 +272,15 @@ namespace Sm64DecompLevelViewer
 
                 _renderer = null;
             }
+            if (_viewportThread?.IsAlive == true)
+            {
+                e.Cancel = true;
+                var thread = _viewportThread;
+                await System.Threading.Tasks.Task.Run(() => thread.Join());
+                _closeReady = true;
+                Close();
+            }
+            else _closeReady = true;
         }
 
         private void LoadMarioColorsFromSource(string actorDir)
@@ -440,7 +391,7 @@ namespace Sm64DecompLevelViewer
 
                 if (_renderer != null)
                 {
-                    var newMesh = ActorModelLoader.Load(_projectRoot, "mario");
+                    var newMesh = ActorModelLoader.Load(_projectRoot, "mario", _actorGeoLayout, _actorSwitchSelections);
                     _renderer.LoadVisualMeshThreadSafe(newMesh);
                     _renderer.ReloadTexturesThreadSafe();
                 }
@@ -453,14 +404,35 @@ namespace Sm64DecompLevelViewer
 
         private void LoadActorAnimations()
         {
+            _selectedAnimation = null;
+            _actorAnimations.Clear();
+            _rawMarioAnimations = new();
+            _marioActionAnimations = new();
+            MarioPlaybackPanel.Visibility = _selectedActor == "mario" ? Visibility.Visible : Visibility.Collapsed;
+            AnimationComboBox.ItemsSource = null;
+            MarioAnimationsPanel.Visibility = Visibility.Collapsed;
+            AnimationSearch.Clear();
+            AnimationFrameSlider.Value = 0;
+            AnimationInfoText.Text = "No animation selected";
+            AnimationAvailabilityText.Text = "No skeletal animations found. Static preview is available.";
             try
             {
                 var parser = new AnimationParser();
                 var geo = new GeoLayoutParser();
-                geo.ParseActorGeoLayout(Path.Combine(_projectRoot, "actors", _selectedActor!, "geo.inc.c"));
+                geo.ParseActorGeoLayout(Path.Combine(_projectRoot, "actors", _selectedActor!, "geo.inc.c"),
+                    _actorGeoLayout, switchSelections: _actorSwitchSelections);
                 _actorAnimations = parser.ScanActorAnimations(_projectRoot, _selectedActor!, geo.ParsedJoints.Count);
-                AnimationComboBox.ItemsSource = _actorAnimations.Select(a => a.Name).ToList();
+                if (_selectedActor == "mario")
+                {
+                    _rawMarioAnimations = _actorAnimations;
+                    _marioActionAnimations = MarioActionPreviews.Build(_projectRoot, _rawMarioAnimations);
+                    ApplyMarioPlaybackMode();
+                    return;
+                }
+                AnimationComboBox.ItemsSource = _actorAnimations;
+                AnimationCountText.Text = $"{_actorAnimations.Count} animations";
                 MarioAnimationsPanel.Visibility = _actorAnimations.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                if (_actorAnimations.Count > 0) AnimationAvailabilityText.Text = "";
                 if (_actorAnimations.Count > 0)
                 {
                     int idle = _actorAnimations.IndexOf(AnimationParser.SelectDefaultAnimation(_actorAnimations, _selectedActor!)!);
@@ -469,15 +441,15 @@ namespace Sm64DecompLevelViewer
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error loading actor animations: {ex.Message}");
+                AnimationAvailabilityText.Text = $"Unable to load animations: {ex.Message}";
             }
         }
 
         private void AnimationComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (AnimationComboBox.SelectedIndex >= 0 && AnimationComboBox.SelectedIndex < _actorAnimations.Count)
+            if (AnimationComboBox.SelectedItem is MarioAnimation animation)
             {
-                _selectedAnimation = _actorAnimations[AnimationComboBox.SelectedIndex];
+                _selectedAnimation = animation;
                 var parser = new AnimationParser();
                 try
                 {
@@ -492,7 +464,9 @@ namespace Sm64DecompLevelViewer
                 _syncAnimationControls = true;
                 AnimationFrameSlider.Maximum = Math.Max(0, _selectedAnimation.FrameCount - 1);
                 AnimationFrameSlider.Value = _selectedAnimation.StartFrame;
-                AnimationFrameText.Text = $"Frame 1 / {_selectedAnimation.FrameCount}";
+                UpdateAnimationFrameText((int)AnimationFrameSlider.Value);
+                AnimationInfoText.Text = $"{_selectedAnimation.Name}\n{_selectedAnimation.FrameCount} frames · 30 fps · {_selectedAnimation.FrameCount / 30.0:0.00}s at 1×\nLoop starts at frame {_selectedAnimation.LoopStart + 1}";
+                _previewPlaying = true;
                 _syncAnimationControls = false;
                 
                 if (_renderer != null && _selectedAnimation != null)
@@ -500,7 +474,7 @@ namespace Sm64DecompLevelViewer
                     _renderer.SetActiveAnimation(_selectedAnimation);
                 }
             }
-            else
+            else if (_actorAnimations.Count == 0)
             {
                 _selectedAnimation = null;
                 if (_renderer != null)
@@ -514,17 +488,21 @@ namespace Sm64DecompLevelViewer
         {
             if (_renderer == null && _selectedAnimation != null)
             {
-                Open3D_Click(sender, e);
+                _previewPlaying = true;
+                _ = StartPreviewAsync(_embeddedPreview);
                 return;
             }
             if (_renderer != null && _selectedAnimation != null)
             {
-                _renderer.SetAnimationPlaying(!_renderer.AnimationPlaying);
+                _previewPlaying = !_renderer.AnimationPlaying;
+                _renderer.SetAnimationPlaying(_previewPlaying);
             }
         }
 
         private void StopAnim_Click(object sender, RoutedEventArgs e)
         {
+            _previewPlaying = false;
+            AnimationFrameSlider.Value = _selectedAnimation?.StartFrame ?? 0;
             if (_renderer != null)
             {
                 _renderer.SeekAnimationFrame(_selectedAnimation?.StartFrame ?? 0);
@@ -544,11 +522,12 @@ namespace Sm64DecompLevelViewer
 
         private void AnimationFrame_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
-            if (!_syncAnimationControls && _renderer != null)
-            {
-                _renderer.SetAnimationPlaying(false);
-                _renderer.SeekAnimationFrame((int)e.NewValue);
-            }
+            if (_syncAnimationControls) return;
+            _previewPlaying = false;
+            _renderer?.SetAnimationPlaying(false);
+            _renderer?.SeekAnimationFrame((int)e.NewValue);
+            if (AnimationFrameText != null)
+                UpdateAnimationFrameText((int)e.NewValue);
         }
     }
 

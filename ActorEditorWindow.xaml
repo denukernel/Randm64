@@ -1,7 +1,9 @@
 <Window x:Class="Sm64DecompLevelViewer.ActorEditorWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:wfi="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Actor Viewer &amp; Editor" Height="650" Width="1050" MinWidth="900" MinHeight="550"
+        Title="Actor Viewer &amp; Editor" Height="820" Width="1420" MinWidth="1100" MinHeight="650"
+        KeyDown="Viewer_KeyDown"
         Background="#1E1E1E" Foreground="#CCCCCC"
         WindowStartupLocation="CenterOwner" ResizeMode="CanResize">
     <Window.Resources>
@@ -62,19 +64,23 @@
 
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="220"/> <!-- Actor list -->
-                <ColumnDefinition Width="250"/> <!-- Actions / Info -->
-                <ColumnDefinition Width="*"/>   <!-- Texture list -->
+                <ColumnDefinition Width="180"/> <!-- Actor list -->
+                <ColumnDefinition Width="270"/> <!-- Actions / Info -->
+                <ColumnDefinition Width="*"/>   <!-- Preview and textures -->
             </Grid.ColumnDefinitions>
 
             <!-- Column 0: Actor List -->
             <Grid Grid.Column="0" Margin="0,0,10,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
-                <TextBlock Text="Actors" FontWeight="Bold" Foreground="{StaticResource HeaderBrush}" Margin="0,0,0,5"/>
-                <ListBox Grid.Row="1" x:Name="ActorsListBox" SelectionChanged="ActorsListBox_SelectionChanged"/>
+                <TextBlock Text="Search actors" FontWeight="Bold" Foreground="{StaticResource HeaderBrush}" Margin="0,0,0,5"/>
+                <TextBox Grid.Row="1" x:Name="ActorSearch" TextChanged="ActorSearch_Changed" ToolTip="Search actors" Margin="0,4,0,6" Padding="5"/>
+                <TextBlock Grid.Row="2" x:Name="ActorCountText" Foreground="#999999" Margin="0,0,0,6"/>
+                <ListBox Grid.Row="3" x:Name="ActorsListBox" SelectionChanged="ActorsListBox_SelectionChanged"/>
             </Grid>
 
             <!-- Column 1: Actor Info & 3D Viewer Launch -->
@@ -93,11 +99,31 @@
                             <!-- Info -->
                             <TextBlock x:Name="ActorNameText" Text="Select an actor" FontWeight="Bold" Foreground="White" TextWrapping="Wrap"/>
                             <TextBlock x:Name="ActorPathText" Text="" FontSize="10" Foreground="#888888" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                            <StackPanel x:Name="ActorVariantPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                                <TextBlock Text="Model and variants" FontWeight="Bold" Foreground="{StaticResource HeaderBrush}" Margin="0,0,0,5"/>
+                                <ComboBox x:Name="ActorLayoutCombo" SelectionChanged="ActorLayout_Changed" Foreground="Black" MaxDropDownHeight="280" ToolTip="Model geometry layout, including alternate powerup models"/>
+                                <StackPanel x:Name="VariantSwitchControls"/>
+                                <TextBlock x:Name="VariantHintText" Text="Choose a model or appearance state." TextWrapping="Wrap" Foreground="#999999" FontSize="10" Margin="0,6,0,0"/>
+                            </StackPanel>
+                            <StackPanel x:Name="SpriteFacingPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                                <CheckBox x:Name="SpriteFacingCheckBox" Content="Face camera (flat sprite preview)" IsChecked="True" Foreground="White" Checked="SpriteFacing_Changed" Unchecked="SpriteFacing_Changed"/>
+                            </StackPanel>
+                            <TextBlock x:Name="AnimationAvailabilityText" Text="" Foreground="#999999" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                            <StackPanel x:Name="MarioPlaybackPanel" Visibility="Collapsed" Margin="0,12,0,0">
+                                <TextBlock Text="Mario playback" Foreground="{StaticResource HeaderBrush}" FontWeight="Bold" Margin="0,0,0,5"/>
+                                <ComboBox x:Name="MarioPlaybackMode" SelectedIndex="0" SelectionChanged="MarioPlaybackMode_Changed" Foreground="Black">
+                                    <ComboBoxItem Content="Game actions (connected)"/>
+                                    <ComboBoxItem Content="Individual clips (optional)"/>
+                                </ComboBox>
+                                <TextBlock x:Name="MarioPlaybackDescription" Text="Connected poses in game action order. Playback stays in place." TextWrapping="Wrap" Foreground="#999999" FontSize="11" Margin="0,6,0,0"/>
+                            </StackPanel>
                             
                             <!-- Mario Animations Panel (Hidden by default) -->
                             <StackPanel x:Name="MarioAnimationsPanel" Visibility="Collapsed" Margin="0,15,0,0">
-                                <TextBlock Text="Actor Animations" FontWeight="Bold" Foreground="{StaticResource HeaderBrush}" Margin="0,0,0,10"/>
-                                <ComboBox x:Name="AnimationComboBox" SelectionChanged="AnimationComboBox_SelectionChanged" Margin="0,0,0,10" Foreground="Black"/>
+                                <TextBlock Text="Search animations" FontWeight="Bold" Foreground="{StaticResource HeaderBrush}" Margin="0,0,0,10"/>
+                                <TextBox x:Name="AnimationSearch" TextChanged="AnimationSearch_Changed" ToolTip="Search animations" Padding="5" Margin="0,0,0,5"/>
+                                <TextBlock x:Name="AnimationCountText" Foreground="#999999" Margin="0,0,0,5"/>
+                                <ComboBox DisplayMemberPath="Name" MaxDropDownHeight="320" x:Name="AnimationComboBox" SelectionChanged="AnimationComboBox_SelectionChanged" Margin="0,0,0,10" Foreground="Black"/>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -106,8 +132,14 @@
                                     <Button Grid.Column="0" x:Name="PlayAnimButton" Content="Play" Click="PlayAnim_Click" ToolTip="Play / pause (Space in the 3D view)" Margin="0,0,5,0" Background="{StaticResource AccentBrush}"/>
                                     <Button Grid.Column="1" x:Name="StopAnimButton" Content="Stop" Click="StopAnim_Click" Margin="5,0,0,0"/>
                                 </Grid>
+                                <UniformGrid Columns="2" Margin="0,8,0,0">
+                                    <Button Content="Previous frame" Tag="-1" Click="StepFrame_Click" Margin="0,0,4,0"/>
+                                    <Button Content="Next frame" Tag="1" Click="StepFrame_Click"/>
+                                </UniformGrid>
+                                <TextBlock x:Name="AnimationInfoText" TextWrapping="Wrap" Foreground="#999999" FontSize="11" Margin="0,8,0,0"/>
                                 <CheckBox x:Name="LoopAnimationCheckBox" Content="Loop preview" IsChecked="True" Foreground="White" Margin="0,10,0,4" Checked="AnimationSettings_Changed" Unchecked="AnimationSettings_Changed"/>
                                 <TextBlock Text="Speed (0.1× – 4×)" Margin="0,4,0,0"/>
+                                <TextBlock Text="{Binding ElementName=AnimationSpeedSlider, Path=Value, StringFormat={}{0:0.00}×}"/>
                                 <Slider x:Name="AnimationSpeedSlider" Minimum="0.1" Maximum="4" Value="1" ValueChanged="AnimationSpeed_Changed"/>
                                 <TextBlock x:Name="AnimationFrameText" Text="Frame 0" Margin="0,6,0,0"/>
                                 <Slider x:Name="AnimationFrameSlider" Minimum="0" Maximum="1" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="AnimationFrame_Changed"/>
@@ -175,7 +207,7 @@
                         </StackPanel>
                     </ScrollViewer>
                     
-                    <Button Grid.Row="2" x:Name="Open3DButton" Content="Open 3D View" Click="Open3D_Click" Background="{StaticResource AccentBrush}" BorderThickness="0" Foreground="White" FontWeight="Bold" Padding="15,8" HorizontalAlignment="Stretch" IsEnabled="False"/>
+                    <Button Grid.Row="2" x:Name="Open3DButton" Content="Open separate 3D view" Click="Open3D_Click" Background="{StaticResource AccentBrush}" BorderThickness="0" Foreground="White" FontWeight="Bold" Padding="15,8" HorizontalAlignment="Stretch" IsEnabled="False"/>
                 </Grid>
             </Border>
 
@@ -183,10 +215,28 @@
             <Grid Grid.Column="2">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="3*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="2*"/>
                 </Grid.RowDefinitions>
-                <TextBlock Text="Actor Textures" FontWeight="Bold" Foreground="{StaticResource HeaderBrush}" Margin="0,0,0,5"/>
-                <ListBox x:Name="TexturesListBox" Grid.Row="1" HorizontalContentAlignment="Stretch">
+                <WrapPanel Margin="0,0,0,8">
+                    <Button x:Name="EmbeddedPreviewButton" Content="Embedded preview" IsEnabled="False" Click="EmbeddedPreview_Click" Margin="0,0,8,0"/>
+                    <Button Content="Frame actor" Click="CameraPreset_Click" Margin="0,0,6,0"/>
+                    <Button Content="Front" Tag="front" Click="CameraPreset_Click"/>
+                    <Button Content="Side" Tag="side" Click="CameraPreset_Click"/>
+                    <Button Content="Top" Tag="top" Click="CameraPreset_Click"/>
+                    <CheckBox x:Name="ActorLightingCheckBox" Content="Actor lighting" IsChecked="True" Foreground="White" Margin="10,6" Checked="ViewSettings_Changed" Unchecked="ViewSettings_Changed"/>
+                    <CheckBox x:Name="WireframeCheckBox" Content="Wireframe" Foreground="White" Margin="4,6" Checked="ViewSettings_Changed" Unchecked="ViewSettings_Changed"/>
+                </WrapPanel>
+                <wfi:WindowsFormsHost Grid.Row="1" x:Name="PreviewHost"/>
+                <StackPanel Grid.Row="2" Margin="0,8">
+                    <TextBlock x:Name="PreviewStatus" Text="Select an actor, then open a preview" Foreground="{StaticResource HeaderBrush}" TextWrapping="Wrap"/>
+                    <TextBlock Text="Right-drag: orbit · Wheel: zoom · WASD: move · Space: play/pause · Arrows: step · Home: restart · F: frame" Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,4"/>
+                    <TextBlock Text="Actor textures" FontWeight="Bold" Margin="0,4,0,0"/>
+                </StackPanel>
+                <Grid Grid.Row="3">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="190"/></Grid.ColumnDefinitions>
+                <ListBox x:Name="TexturesListBox" HorizontalContentAlignment="Stretch">
                     <ListBox.ItemTemplate>
                         <DataTemplate>
                             <Grid Margin="5">
@@ -210,6 +260,14 @@
                         </DataTemplate>
                     </ListBox.ItemTemplate>
                 </ListBox>
+                <StackPanel Grid.Column="1" Margin="10,0,0,0">
+                    <Border Height="160" Background="#101010" BorderBrush="#3F3F46" BorderThickness="1">
+                        <Image Source="{Binding ElementName=TexturesListBox, Path=SelectedItem.ImageSource}" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor" Margin="5"/>
+                    </Border>
+                    <TextBlock Text="{Binding ElementName=TexturesListBox, Path=SelectedItem.FileName}" TextWrapping="Wrap" Margin="0,5"/>
+                    <TextBlock Text="{Binding ElementName=TexturesListBox, Path=SelectedItem.ResolutionText}" Foreground="#999999"/>
+                </StackPanel>
+                </Grid>
             </Grid>
         </Grid>
     </Grid>

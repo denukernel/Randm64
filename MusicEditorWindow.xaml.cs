@@ -50,13 +50,14 @@ namespace Sm64DecompLevelViewer
             StopAudition();
             byte ch = _currentTrack?.ChannelIndex ?? 0;
             byte patch = _currentTrack?.Instrument ?? 0;
-            double tuning = 0;
-            string? path = UseSm64InstrumentsCheckBox?.IsChecked != true ? null : GetSamplePathForInstrument(_activeM64Path, patch, pitch, out tuning);
-            var voice = new ActivePlayingNote { Channel = ch, Pitch = pitch, UsesSamples = !string.IsNullOrEmpty(path), VoiceId = _nextAuditionId-- };
+            bool forceMidi = UseSm64InstrumentsCheckBox.IsChecked != true;
+            var instrument = forceMidi ? null : _instrumentResolver.ResolveInstrument(_activeM64Path, patch, pitch);
+            if (instrument == null && !forceMidi && _instrumentResolver.PreviewBankId != null) return;
+            var voice = new ActivePlayingNote { Channel = ch, Pitch = pitch, UsesSamples = instrument != null, VoiceId = _nextAuditionId-- };
             _audition = voice;
-            if (voice.UsesSamples)
-                _samplePlayer?.PlayNote(ch, pitch, path!, 100, _currentTrack?.Volume ?? 127, 64, tuning,
-                    _instrumentResolver.ResolveInstrument(_activeM64Path, patch, pitch), voice.VoiceId, timed ? 0.15 : null);
+            if (instrument != null)
+                _samplePlayer?.PlayNote(ch, pitch, instrument.SamplePath, 100, _currentTrack?.Volume ?? 127, 64,
+                    instrument.Tuning, instrument, voice.VoiceId, timed ? 0.15 : null);
             else
             {
                 _midiPlayer.ProgramChange(ch, _instrumentResolver.MapSm64InstrumentToGm(_activeM64Path, ch, patch));
@@ -132,8 +133,11 @@ namespace Sm64DecompLevelViewer
             _playbackTimer.Tick += PlaybackTimer_Tick;
 
             _auditionTimer.Tick += (_, _) => StopAudition();
-            UseSm64InstrumentsCheckBox.Checked += (_, _) => StopAudition();
-            UseSm64InstrumentsCheckBox.Unchecked += (_, _) => StopAudition();
+            UseSm64InstrumentsCheckBox.Checked += (_, _) => UpdatePreviewBankAvailability();
+            UseSm64InstrumentsCheckBox.Unchecked += (_, _) => UpdatePreviewBankAvailability();
+            PreviewBankSelector.Items.Add(new ComboBoxItem { Content = "Sequence default" });
+            PreviewBankSelector.SelectedIndex = 0;
+            PreviewBankSelector.SelectionChanged += PreviewBankSelector_SelectionChanged;
             Deactivated += (_, _) => {
                 StopAudition();
                 if (Mouse.Captured is UIElement captured && IsAncestorOf(captured)) captured.ReleaseMouseCapture();
@@ -229,6 +233,60 @@ namespace Sm64DecompLevelViewer
             if (HalfSpeedButton != null) HalfSpeedButton.IsEnabled = !_isNoteEditingDisabled;
             
             _loopStartTick = _m64Service.LoopStartTick;
+            RefreshPreviewBanks();
+        }
+
+        private void RefreshPreviewBanks()
+        {
+            PreviewBankSelector.SelectedIndex = 0;
+            while (PreviewBankSelector.Items.Count > 1)
+                PreviewBankSelector.Items.RemoveAt(PreviewBankSelector.Items.Count - 1);
+
+            string folder = System.IO.Path.Combine(_projectRoot, "sound", "sound_banks");
+            if (Directory.Exists(folder))
+            {
+                try
+                {
+                    foreach (string path in Directory.GetFiles(folder, "*.json").OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+                    {
+                        string bankId = System.IO.Path.GetFileNameWithoutExtension(path);
+                        PreviewBankSelector.Items.Add(new ComboBoxItem { Content = bankId, Tag = bankId });
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    StatusBarText.Text = $"Could not list preview sound banks: {ex.Message}";
+                }
+            }
+
+            UpdatePreviewBankAvailability();
+        }
+
+        private void UpdatePreviewBankAvailability()
+        {
+            PreviewBankSelector.IsEnabled = UseSm64InstrumentsCheckBox.IsChecked == true &&
+                !string.IsNullOrEmpty(_activeM64Path) && PreviewBankSelector.Items.Count > 1;
+            RefreshPreviewAudio();
+        }
+
+        private void PreviewBankSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            _instrumentResolver.PreviewBankId = (PreviewBankSelector.SelectedItem as ComboBoxItem)?.Tag as string;
+            RefreshPreviewAudio();
+        }
+
+        private void RefreshPreviewAudio()
+        {
+            if (_isPlaying)
+            {
+                _isPlaying = false;
+                _playbackTimer.Stop();
+                PlayButton_Click(this, new RoutedEventArgs());
+                return;
+            }
+
+            ResetPreviewVoices();
+            _playbackClock.Stop();
         }
 
         private readonly List<SequenceSelectItem> _scannedSequences = new();
@@ -731,6 +789,7 @@ namespace Sm64DecompLevelViewer
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key != Key.Space || Keyboard.Modifiers != ModifierKeys.None ||
+                PreviewBankSelector.IsKeyboardFocusWithin || PreviewBankSelector.IsDropDownOpen ||
                 Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase ||
                 Keyboard.FocusedElement is PasswordBox)
                 return;
@@ -996,10 +1055,6 @@ namespace Sm64DecompLevelViewer
             soundEditor.ShowDialog();
         }
 
-
-
-        private string GetSamplePathForInstrument(string path, byte instrument, byte pitch, out double tuning) =>
-            _instrumentResolver.GetSamplePathForInstrument(path, instrument, pitch, out tuning);
     }
 
 }

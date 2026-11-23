@@ -66,6 +66,7 @@ namespace Sm64DecompLevelViewer
         public bool LimboMario { get; set; } = false;
         public int LimboMarioMode { get; set; } = 0;
         public bool AlienSoundCheat { get; set; } = false;
+        public int AudioDistortionVersion { get; set; } = 1;
         public bool AudioDistortion { get; set; } = false;
         public List<int> ActiveAudioDistortionModes { get; set; } = new() { 0 };
         public bool GameLogicRandomizer { get; set; } = false;

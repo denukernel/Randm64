@@ -233,8 +233,17 @@ internal sealed class M64Corruptor
         if (!allValues.Select(v => (v.Offset, v.Kind)).SequenceEqual(check.Select(v => (v.Offset, v.Kind))))
             throw new InvalidDataException("Mutation changed M64 script layout; output rejected.");
         if (!alienate && modes.Any(m => m is 38 or 39))
-            data = _harmony!(data, region, intensity, _random, settings,
-                modes.Where(m => m is 38 or 39).Order().Select(m => m == 38 ? 3 : -3).ToArray());
+        {
+            int[] offsets = modes.Where(m => m is 38 or 39).Order().Select(m => m == 38 ? 3 : -3).ToArray();
+            try { data = _harmony!(data, region, intensity, _random, settings, offsets); }
+            catch (InvalidDataException ex) when (diagnostics != null && _harmony == HarmonyBuilder.Apply)
+            {
+                diagnostics.Add("full harmony unavailable: " + ex.Message);
+                try { data = HarmonyBuilder.ApplyPartial(data, region, intensity, _random, settings, offsets, diagnostics); }
+                catch (InvalidDataException partialError)
+                { diagnostics.Add("harmony skipped: " + partialError.Message + "; note counts are unavailable"); }
+            }
+        }
         return data;
 
         void SwapInstrument(M64Value value)
@@ -272,7 +281,10 @@ internal sealed class M64Corruptor
         Audio.M64Integrity.RequireNonZero(path, current);
         Audio.M64Integrity.RequireNonZero(File.Exists(backup) && !accumulate ? backup : path, source);
         string region = Path.GetFileName(Path.GetDirectoryName(path))!.ToLowerInvariant();
-        byte[] output = Mutate(source, region, modes, intensity, alienate, settings, diagnostics);
+        var fileDiagnostics = diagnostics == null ? null : new List<string>();
+        byte[] output = Mutate(source, region, modes, intensity, alienate, settings, fileDiagnostics);
+        if (fileDiagnostics != null)
+            diagnostics!.AddRange(fileDiagnostics.Select(message => $"{Path.GetFileName(path)}: {message}"));
         Audio.M64Integrity.RequireNonZero(path, output);
         string staged = path + ".chaos-" + Guid.NewGuid().ToString("N") + ".tmp";
         try

@@ -19,6 +19,18 @@ public class MarioAnimation
     public int FrameCount { get; set; } = 1;
     public ushort[] Indices { get; set; } = Array.Empty<ushort>();
     public short[] Values { get; set; } = Array.Empty<short>();
+    public IReadOnlyList<MarioAnimationSegment> Segments { get; init; } = Array.Empty<MarioAnimationSegment>();
+
+    public (MarioAnimation Clip, int Frame) ResolveFrame(int frame)
+    {
+        if (Segments.Count == 0) return (this, frame);
+        frame = Math.Clamp(frame, 0, Math.Max(0, FrameCount - 1));
+        var segment = Segments.Last(s => s.TimelineStart <= frame);
+        int offset = frame - segment.TimelineStart;
+        return (segment.Clip, segment.FollowClipPlayback
+            ? segment.Clip.AdvanceFrame(segment.FirstFrame, offset, false)
+            : segment.FirstFrame + offset * segment.Direction);
+    }
 
     public int AdvanceFrame(int frame, int count, bool loopPreview)
     {
@@ -26,12 +38,16 @@ public class MarioAnimation
         int last = Math.Max(first, FrameCount - 1);
         int direction = (Flags & 2) != 0 ? -1 : 1;
         long next = frame + (long)count * direction;
-        if (next >= first && next <= last) return (int)next;
+        // Forward playback must play the introduction before entering a later loop region.
+        if (next >= (direction > 0 ? 0 : first) && next <= last) return (int)next;
         if (!loopPreview && (Flags & 1) != 0) return direction < 0 ? first : last;
         int length = last - first + 1;
         return first + (int)(((next - first) % length + length) % length);
     }
 }
+
+public sealed record MarioAnimationSegment(MarioAnimation Clip, int TimelineStart, int FirstFrame, int FrameCount, int Direction,
+    bool FollowClipPlayback = false);
 
 public class AnimationParser
 {
@@ -64,7 +80,7 @@ public class AnimationParser
                 string label = symbol;
                 if (int.TryParse(symbol.Replace("anim_", ""), System.Globalization.NumberStyles.HexNumber, null, out int id) && names.TryGetValue(id, out string? name))
                     label = $"{id:X2}: {name}";
-                animations.Add(new MarioAnimation { Name = label, Symbol = symbol, FilePath = file });
+                animations.Add(new MarioAnimation { Name = label, Symbol = symbol, FilePath = file, AnimationId = id });
             }
         return animations;
     }
@@ -142,6 +158,7 @@ public class AnimationParser
 
     public void LoadAnimationData(MarioAnimation anim)
     {
+        if (anim.Segments.Count > 0) return;
         string content = Clean(ActorSourceReader.Read(anim.FilePath));
         var header = Headers.Matches(content).Cast<Match>().FirstOrDefault(m =>
             string.IsNullOrEmpty(anim.Symbol) || m.Groups[1].Value == anim.Symbol)
@@ -182,6 +199,7 @@ public class AnimationParser
 
     public Dictionary<int, Matrix4> GetFrameTransforms(MarioAnimation anim, int frame, List<GeoNode> joints, float rootScale = 1)
     {
+        (anim, frame) = anim.ResolveFrame(frame);
         var worlds = new Dictionary<int, Matrix4>();
         if (anim.Indices.Length == 0 || anim.Values.Length == 0) return worlds;
         frame = Math.Clamp(frame, 0, Math.Max(0, anim.FrameCount - 1));

@@ -25,6 +25,7 @@ public class ModelTriangle
     public TextureAddressMode TextureAddressT { get; set; }
     public bool LightingEnabled { get; set; } = true;
     public bool DecalTexture { get; set; }
+    public bool TextureGenerated { get; set; }
     public float Opacity { get; set; } = 1;
 
     public ModelTriangle(int v1, int v2, int v3, string? textureName = null)

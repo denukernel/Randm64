@@ -19,6 +19,7 @@ public sealed class GeoBillboard
 
 public class GeoDisplayListInstance
 {
+    public int RenderLayer { get; set; } = 1;
     public string DisplayListName { get; set; } = string.Empty;
     public Matrix4 Transform { get; set; } = Matrix4.Identity;
     public int JointIndex { get; set; } = -1;

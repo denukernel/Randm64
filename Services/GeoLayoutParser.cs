@@ -276,21 +276,29 @@ public class GeoLayoutParser
     public Dictionary<string, int> DlToJointIndex { get; } = new();
     public List<GeoDisplayListInstance> DisplayListInstances { get; } = new();
     public float RootScale { get; set; } = 1.0f;
+    public List<string> RootLayouts { get; } = new();
+    public string? SelectedRootLayout { get; private set; }
+    public List<ActorGeoSwitch> Switches { get; } = new();
 
     private sealed class ActorNode(string command, string[] args)
     {
         public string Command = command;
         public string[] Args = args;
         public List<ActorNode> Children = new();
+        public string SwitchKey = "";
     }
 
-    public Dictionary<string, Matrix4> ParseActorGeoLayout(string filePath, string? rootLayout = null, IEnumerable<string>? additionalFiles = null, bool includeAllRooms = false)
+    public Dictionary<string, Matrix4> ParseActorGeoLayout(string filePath, string? rootLayout = null, IEnumerable<string>? additionalFiles = null, bool includeAllRooms = false,
+        IReadOnlyDictionary<string, int>? switchSelections = null)
     {
         var transforms = new Dictionary<string, Matrix4>();
         ParsedJoints.Clear();
         DlToJointIndex.Clear();
         DisplayListInstances.Clear();
         RootScale = 1;
+        RootLayouts.Clear();
+        Switches.Clear();
+        SelectedRootLayout = null;
         if (!File.Exists(filePath)) return transforms;
 
         string content = ActorSourceReader.Read(filePath);
@@ -302,6 +310,7 @@ public class GeoLayoutParser
         {
             var nodes = new List<ActorNode>();
             var stack = new Stack<List<ActorNode>>();
+            int switchIndex = 0;
             layouts[array.Groups[1].Value] = nodes;
             foreach (Match command in Regex.Matches(array.Groups[2].Value, @"GEO_(\w+)\s*\(([^)]*)\)"))
             {
@@ -320,7 +329,11 @@ public class GeoLayoutParser
                     nodes = stack.Pop();
                 }
                 else if (name is not "RETURN" and not "END")
-                    nodes.Add(new ActorNode(name, command.Groups[2].Value.Split(',').Select(a => a.Trim()).ToArray()));
+                {
+                    var node = new ActorNode(name, command.Groups[2].Value.Split(',').Select(a => a.Trim()).ToArray());
+                    if (name == "SWITCH_CASE") node.SwitchKey = array.Groups[1].Value + ":" + switchIndex++;
+                    nodes.Add(node);
+                }
             }
             // Several original scripts terminate with an open grouping node. The
             // array boundary ends that traversal; the tree is already attached.
@@ -329,6 +342,7 @@ public class GeoLayoutParser
         string shell = Path.GetFileName(Path.GetDirectoryName(filePath)) + "_with_shell_geo";
         var referenced = layouts.Values.SelectMany(FlattenNodes).Where(node => node.Command is "BRANCH" or "BRANCH_AND_LINK")
             .Select(node => node.Args[^1]).ToHashSet();
+        RootLayouts.AddRange(layouts.Keys.Where(name => !referenced.Contains(name)));
         string? root = rootLayout != null && layouts.ContainsKey(rootLayout) ? rootLayout : layouts.ContainsKey(preferred) ? preferred : layouts.ContainsKey(shell) ? shell :
             layouts.Keys.FirstOrDefault(name => !referenced.Contains(name) && !name.Contains("shadow") && name.EndsWith("_geo"))
                 ?? layouts.Keys.LastOrDefault();
@@ -340,7 +354,11 @@ public class GeoLayoutParser
         }
         if (rootLayout == null && root != null && !HasJoints(root, new()) && Directory.Exists(Path.Combine(Path.GetDirectoryName(filePath)!, "anims")))
             root = layouts.Keys.FirstOrDefault(name => !referenced.Contains(name) && HasJoints(name, new())) ?? root;
+        SelectedRootLayout = root;
         if (root != null) VisitLayout(root, Matrix4.Identity, -1, new HashSet<string>());
+        if (Switches.Any(s => s.Callback == "geo_switch_mario_cap_on_off"))
+            Switches.Add(new ActorGeoSwitch("$mario_wings", "mario_wing_cap", 2,
+                switchSelections != null && switchSelections.TryGetValue("$mario_wings", out int wings) && wings == 1 ? 1 : 0));
         return transforms;
 
         void VisitLayout(string name, Matrix4 parent, int parentJoint, HashSet<string> calls, GeoBillboard? billboard = null)
@@ -387,11 +405,18 @@ public class GeoLayoutParser
                             VisitNodes(node.Children, parent, parentJoint, calls, billboard);
                             // Room branches repeat shared walls and exterior geometry.
                             var unique = DisplayListInstances.Skip(first)
-                                .DistinctBy(instance => (instance.DisplayListName, instance.Transform, instance.JointIndex)).ToList();
+                                .DistinctBy(instance => (instance.DisplayListName, instance.Transform, instance.JointIndex, instance.RenderLayer)).ToList();
                             DisplayListInstances.RemoveRange(first, DisplayListInstances.Count - first);
                             DisplayListInstances.AddRange(unique);
                         }
-                        else VisitNodes(node.Children.Take(1), parent, parentJoint, calls, billboard);
+                        else
+                        {
+                            int selected = switchSelections != null && switchSelections.TryGetValue(node.SwitchKey, out int requested) ? requested : 0;
+                            selected = Math.Clamp(selected, 0, Math.Max(0, node.Children.Count - 1));
+                            if (Switches.All(s => s.Key != node.SwitchKey))
+                                Switches.Add(new ActorGeoSwitch(node.SwitchKey, a.Length > 1 ? a[1] : "variant", node.Children.Count, selected));
+                            VisitNodes(node.Children.Skip(selected).Take(1), parent, parentJoint, calls, billboard);
+                        }
                         continue;
                     case "RENDER_RANGE":
                         if (Number(0) > 0) continue; // Select the near/high-detail LOD once.
@@ -443,9 +468,11 @@ public class GeoLayoutParser
                         if (node.Command.EndsWith("WITH_DL")) dl = a[^1];
                         break;
                 }
-                // Wing-cap callbacks hide these nodes for normal Mario in the game.
-                if (dl is not null and not "NULL" and not "0" &&
-                    dl != "mario_cap_wings" && dl != "mario_right_hand_cap_wings")
+                // Head wings are controlled by capState, independently of metal/vanish.
+                bool headWings = dl is "mario_cap_wings" or "mario_cap_wings_transparent" or
+                    "mario_metal_cap_wings" or "mario_metal_cap_wings_transparent";
+                bool showWings = switchSelections != null && switchSelections.TryGetValue("$mario_wings", out int wingState) && wingState == 1;
+                if (dl is not null and not "NULL" and not "0" && (!headWings || showWings))
                 {
                     DisplayListInstances.Add(new GeoDisplayListInstance
                     {
@@ -453,6 +480,14 @@ public class GeoLayoutParser
                         JointWorldMatrix = joint >= 0 ? ParsedJoints[joint].RestWorldMatrix : Matrix4.Identity,
                         Billboard = nodeBillboard
                     });
+                    string layer = a.Length > 0 ? a[0] : "LAYER_OPAQUE";
+                    DisplayListInstances[^1].RenderLayer = layer switch
+                    {
+                        "LAYER_FORCE" => 0, "LAYER_OPAQUE" => 1, "LAYER_OPAQUE_DECAL" => 2,
+                        "LAYER_OPAQUE_INTER" => 3, "LAYER_ALPHA" => 4, "LAYER_TRANSPARENT" => 5,
+                        "LAYER_TRANSPARENT_DECAL" => 6, "LAYER_TRANSPARENT_INTER" => 7,
+                        _ => int.TryParse(layer, out int number) ? number : 1
+                    };
                     transforms.TryAdd(dl, world);
                     DlToJointIndex.TryAdd(dl, joint);
                 }

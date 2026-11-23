@@ -18,11 +18,14 @@ namespace Sm64DecompLevelViewer
         private void SoundBanks_Click(object sender,RoutedEventArgs e) => new SoundBankInspectorWindow(_projectRoot) { Owner=this }.Show();
         private MemoryStream? _activeStream;
         private bool _busy;
+        private SoundSampleUsageIndex? _usageIndex;
+        private int _usageScanId;
 
         public class AudioSampleItem
         {
             public string Name { get; set; } = string.Empty;
             public string FilePath { get; set; } = string.Empty;
+            public SoundSampleUsage Usage { get; set; } = new("checking usage...", "tracing game notes and playback requests", "#DCDCAA");
         }
 
         public SoundEditorWindow(string projectRoot)
@@ -36,9 +39,39 @@ namespace Sm64DecompLevelViewer
             this.Closed += SoundEditorWindow_Closed;
         }
 
-        private void SoundEditorWindow_Loaded(object sender, RoutedEventArgs e)
+        private async void SoundEditorWindow_Loaded(object sender, RoutedEventArgs e)
         {
             LoadCategories();
+            await RefreshUsageAsync();
+        }
+
+        private async void UsageRegion_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (IsLoaded) await RefreshUsageAsync();
+        }
+
+        private async void RefreshUsage_Click(object sender, RoutedEventArgs e) => await RefreshUsageAsync();
+
+        private async Task RefreshUsageAsync()
+        {
+            int scanId = ++_usageScanId;
+            string region = (UsageRegion.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "us";
+            _usageIndex = null;
+            ReloadSampleUsage();
+            StatusTextBlock.Text = "tracing sequence notes and gameplay sound requests...";
+            var index = await Task.Run(() => SoundSampleUsageIndex.Load(_projectRoot, region));
+            if (scanId != _usageScanId || !IsLoaded) return;
+            _usageIndex = index;
+            ReloadSampleUsage();
+            StatusTextBlock.Text = "sample usage labels refreshed for " + region;
+        }
+
+        private void ReloadSampleUsage()
+        {
+            string? selected = (SampleListBox.SelectedItem as AudioSampleItem)?.FilePath;
+            if (CategoryListBox.SelectedItem is string category) LoadSamples(category);
+            if (selected != null)
+                SampleListBox.SelectedItem = SampleListBox.Items.Cast<AudioSampleItem>().FirstOrDefault(i => i.FilePath == selected);
         }
 
         private void SoundEditorWindow_Closed(object? sender, EventArgs e)
@@ -92,6 +125,8 @@ namespace Sm64DecompLevelViewer
             SampleListBox.Items.Clear();
             RevertButton.IsEnabled = false;
             if (SampleInfoText != null) SampleInfoText.Text = "";
+            UsageLabelText.Text = "";
+            UsageDetailsText.Text = "";
 
             string categoryPath = Path.Combine(_samplesDir, category);
             if (!Directory.Exists(categoryPath)) return;
@@ -111,7 +146,8 @@ namespace Sm64DecompLevelViewer
                     SampleListBox.Items.Add(new AudioSampleItem
                     {
                         Name = displayName,
-                        FilePath = file
+                        FilePath = file,
+                        Usage = _usageIndex?.Describe(file) ?? new("checking usage...", "tracing game notes and playback requests", "#DCDCAA")
                     });
                 }
 
@@ -141,6 +177,9 @@ namespace Sm64DecompLevelViewer
                 SelectedSampleTextBlock.Text = item.Name;
                 FilePathTextBlock.Text = item.FilePath.Substring(_projectRoot.Length).TrimStart('\\', '/');
                 StatusTextBlock.Text = $"Selected {item.Name}";
+                UsageLabelText.Text = item.Usage.Label;
+                UsageLabelText.Foreground = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(item.Usage.Color)!;
+                UsageDetailsText.Text = item.Usage.Details;
                 RefreshSampleInfo(item.FilePath);
 
                 string backupPath = item.FilePath + ".orig";

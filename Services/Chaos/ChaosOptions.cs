@@ -42,6 +42,8 @@ internal sealed class ChaosOptions
     public required bool JumpDeath { get; init; }
     public required bool LimboMario { get; init; }
     public required int LimboMarioMode { get; init; }
+    public int[]? AudioDistortionModes { get; init; }
+    public int[] SelectedAudioDistortionModes => AudioDistortionModes ?? (AlienSound ? [6] : []);
     public required bool AudioDistortion { get; init; }
     public required bool AlienSound { get; init; }
     public required bool WackierSounds { get; init; }

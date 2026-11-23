@@ -10,6 +10,7 @@ namespace Sm64DecompLevelViewer.Services.Models;
         private bool macro;
         private readonly Dictionary<string, string> tiles = new(), sizes = new();
         public Vector2 ImageOffset { get; private set; }
+        public bool TextureGenerated { get; set; }
 
         public string SetImageAddress(string expression, int bitsPerTexel = 0, int width = 0)
         {

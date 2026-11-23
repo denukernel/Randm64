@@ -97,6 +97,22 @@ public partial class GeometryRenderer : GameWindow
     private int _currentFrame = 0;
     private float _frameTimer = 0f;
     public bool UseActorLighting { get; set; }
+    public bool ActorViewerEnabled { get; set; }
+    public bool ActorWireframe { get; set; }
+
+    // Called by queued viewport actions on the OpenGL thread.
+    public void FrameActorPreview(Vector3 direction)
+    {
+        if (_visualMesh == null || _visualMesh.Vertices.Count == 0) return;
+        direction.Normalize();
+        var bounds = ActorModelLoader.GetPreviewBounds(_visualMesh, _activeAnimation, direction);
+        var center = (bounds.Min + bounds.Max) / 2;
+        float aspect = ClientSize.X / (float)Math.Max(1, ClientSize.Y);
+        float distance = MathF.Max(80, (bounds.Max - bounds.Min).Length * 1.4f / Math.Min(1, aspect));
+        SetCameraPositionAndTarget(center + direction * distance, center);
+        _frameActorRequested = false;
+        _animationPoseDirty = true;
+    }
 
     private bool _animationPlaying = true;
     private bool _animationPoseDirty;
@@ -746,7 +762,9 @@ public partial class GeometryRenderer : GameWindow
         // Render visual mesh (solid)
         if (_showVisual && _visualMesh != null && _visualVertexCount > 0)
         {
+            if (ActorWireframe) GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Line);
             DrawVisual(CaptureVisualBuffers(), Matrix4.Identity, UseActorLighting);
+            if (ActorWireframe) GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Fill);
         }
 
         DrawLevelActors();

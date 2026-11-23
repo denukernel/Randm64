@@ -8,7 +8,6 @@ internal sealed class MusicPlaybackCoordinator
     private SampleSynthPlayer? _samplePlayer => _getSamples();
     public List<ActivePlayingNote> ActiveNotes { get; } = new();
     private List<ActivePlayingNote> _activePlayingNotesList => ActiveNotes;
-    private HashSet<int> _activeMidiNotes => _voices.ActiveMidiNotes;
     private long? _timelineFrame;
     private double _timelineSeconds;
     internal void BeginSampleTimeline(double tick, M64TempoMap tempoMap)
@@ -27,7 +26,7 @@ internal sealed class MusicPlaybackCoordinator
                 var source = note.Source!;
                 bool exists = tracks.Any(t => t.ChannelIndex == note.Channel && t.Notes.Contains(source));
                 bool samples = !forceMidi &&
-                    !string.IsNullOrEmpty(_instrumentResolver.GetSamplePathForInstrument(sequencePath, source.Instrument, source.Pitch, out _));
+                    _instrumentResolver.ResolveInstrument(sequencePath, source.Instrument, source.Pitch) != null;
                 bool invalidated = !exists || !isAudible(note.Channel) ||
                     samples != note.UsesSamples || !MusicVoiceCoordinator.SamePlayback(source, note.Snapshot!);
                 if (note.EndTick <= currentTick || invalidated)
@@ -55,16 +54,16 @@ internal sealed class MusicPlaybackCoordinator
                     if (shouldPlay && note.Velocity > 0 && !_activePlayingNotesList.Any(v => ReferenceEquals(v.Source, note) && v.Channel == targetChannel))
                     {
 
-                        double tuning = 0.0;
-                        string samplePath = forceMidi ? null : _instrumentResolver.GetSamplePathForInstrument(sequencePath, note.Instrument, note.Pitch, out tuning);
+                        var instrument = forceMidi ? null : _instrumentResolver.ResolveInstrument(sequencePath, note.Instrument, note.Pitch);
+                        if (instrument == null && !forceMidi && _instrumentResolver.PreviewBankId != null) continue;
                         // MIDI has no sample-frame scheduler; keep it on the current timer interval.
-                        if (string.IsNullOrEmpty(samplePath) && note.StartTick >= nextTick && nextTick != currentTick) continue;
-                        if (string.IsNullOrEmpty(samplePath) && nextTick == currentTick && note.StartTick > currentTick) continue;
+                        if (instrument == null && note.StartTick >= nextTick && nextTick != currentTick) continue;
+                        if (instrument == null && nextTick == currentTick && note.StartTick > currentTick) continue;
                         byte previewVolume = channelVolume(targetChannel, note.ChannelVolume);
-                        if (!string.IsNullOrEmpty(samplePath))
+                        if (instrument != null)
                         {
-                            _samplePlayer?.PlayNote(targetChannel, note.Pitch, samplePath, note.Velocity, previewVolume, note.ChannelPan, tuning,
-                                _instrumentResolver.ResolveInstrument(sequencePath, note.Instrument, note.Pitch), _voices.GetPreviewVoiceId(note),
+                            _samplePlayer?.PlayNote(targetChannel, note.Pitch, instrument.SamplePath, note.Velocity, previewVolume,
+                                note.ChannelPan, instrument.Tuning, instrument, _voices.GetPreviewVoiceId(note),
                                 tempoMap.GetDurationSeconds(Math.Max(note.StartTick, currentTick),
                                     note.StartTick + Sm64NoteTiming.GetDurationTicks(note.DurationTicks, note.Gate, note.CommandType)
                                         - Math.Max(note.StartTick, currentTick)), note.Reverb,
@@ -85,9 +84,6 @@ internal sealed class MusicPlaybackCoordinator
                             _voices.AcquireMidi(targetChannel, note.Pitch, note.Velocity);
                         }
                         
-                        if (string.IsNullOrEmpty(samplePath))
-                            _activeMidiNotes.Add((targetChannel << 8) | note.Pitch);
-                        
                         int playTicks = Sm64NoteTiming.GetDurationTicks(note.DurationTicks, note.Gate, note.CommandType);
 
                         _activePlayingNotesList.Add(new ActivePlayingNote
@@ -96,7 +92,7 @@ internal sealed class MusicPlaybackCoordinator
                             Channel = targetChannel,
                             Pitch = note.Pitch,
                             EndTick = note.StartTick + playTicks,
-                            UsesSamples = !string.IsNullOrEmpty(samplePath)
+                            UsesSamples = instrument != null
                         });
                     }
                 }

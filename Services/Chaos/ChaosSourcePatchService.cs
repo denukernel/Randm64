@@ -19,12 +19,6 @@ internal sealed class ChaosSourcePatchService
             var jumpDeath = options.JumpDeath;
             var limboMario = options.LimboMario;
             var limboMarioMode = options.LimboMarioMode;
-            var alienSound = options.AlienSound;
-            var wackierSounds = options.WackierSounds;
-            var wackyInstruments = options.WackyInstruments;
-            var adsrScrambler = options.AdsrScrambler;
-            var vibratoPitch = options.VibratoPitch;
-            var dmaBitcrusher = options.DmaBitcrusher;
             var gameLogicRandomizer = options.GameLogicRandomizer;
             var scrambleTitleScreen = options.ScrambleTitleScreen;
             var titleScramblerMode = options.TitleScramblerMode;
@@ -179,30 +173,18 @@ internal sealed class ChaosSourcePatchService
                                 }
                                 _queue.Macros["CHAOS_LAKITU_CAMERA_MODE"] = expectedCameraMacro;
                             }
-                            if (alienSound)
+                            if (options.AudioDistortion)
                             {
-                                _queue.Macros["CHAOS_ALIEN_SOUND"] = "#define CHAOS_ALIEN_SOUND";
-                                _queue.Macros["CHAOS_LONG_NOTES_DISTORTION"] = "#define CHAOS_LONG_NOTES_DISTORTION";
-                            }
-                            if (wackierSounds)
-                            {
-                                _queue.Macros["CHAOS_WACKIER_SOUNDS"] = "#define CHAOS_WACKIER_SOUNDS";
-                            }
-                            if (wackyInstruments)
-                            {
-                                _queue.Macros["CHAOS_WACKY_INSTRUMENTS"] = "#define CHAOS_WACKY_INSTRUMENTS";
-                            }
-                            if (adsrScrambler)
-                            {
-                                _queue.Macros["CHAOS_ADSR_ENVELOPE_SCRAMBLER"] = "#define CHAOS_ADSR_ENVELOPE_SCRAMBLER";
-                            }
-                            if (vibratoPitch)
-                            {
-                                _queue.Macros["CHAOS_VIBRATO_PITCH_BEND_CHAOS"] = "#define CHAOS_VIBRATO_PITCH_BEND_CHAOS";
-                            }
-                            if (dmaBitcrusher)
-                            {
-                                _queue.Macros["CHAOS_DMA_BITCRUSHER"] = "#define CHAOS_DMA_BITCRUSHER";
+                                int mask = 0;
+                                if (_queue.Macros.TryGetValue("CHAOS_AUDIO_DISTORTION_MASK", out var previous))
+                                    int.TryParse(previous.Split(' ').Last(), out mask);
+                                foreach (int id in options.SelectedAudioDistortionModes) mask |= 1 << id;
+                                _queue.Macros["CHAOS_AUDIO_DISTORTION_MASK"] = $"#define CHAOS_AUDIO_DISTORTION_MASK {mask}";
+                                _queue.Macros["CHAOS_AUDIO_DISTORTION_SEED"] = $"#define CHAOS_AUDIO_DISTORTION_SEED {(uint)options.Seed}u";
+                                _queue.Macros.Remove("CHAOS_ALIEN_SOUND");
+                                _queue.Macros.Remove("CHAOS_LONG_NOTES_DISTORTION");
+                                if ((mask & (1 << 6)) != 0)
+                                    _queue.Macros["CHAOS_LONG_NOTES_DISTORTION"] = "#define CHAOS_LONG_NOTES_DISTORTION";
                             }
                             if (scrambleTitleScreen)
                             {
@@ -617,7 +599,11 @@ s32 execute_mario_action(UNUSED struct Object *o) {";
                         sourcePatcher.PatchSourceFile("src/game/mario.c", "#include \"sm64.h\"", "#include \"sm64.h\"\n#include \"chaos_config.h\"");
                     }
                     
-                    if (alienSound) LongNoteChaosPatch.Apply(_projectRoot);
+                    if (options.AudioDistortion)
+                    {
+                        AudioDistortionChaosPatch.Apply(_projectRoot);
+                        if (options.SelectedAudioDistortionModes.Contains(6)) LongNoteChaosPatch.Apply(_projectRoot);
+                    }
 
                     if (scrambleTitleScreen)
                     {

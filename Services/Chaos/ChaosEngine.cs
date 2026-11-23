@@ -117,11 +117,9 @@ internal sealed class ChaosEngine
             throw new InvalidDataException("select a sample effect, pitch variation or identity shuffle");
         if (o.GameLogicRandomizer && (o.ActiveGameLogicModes.Count == 0 || o.ActiveGameLogicModes.Any(m => m < 1 || m > 20)))
             throw new InvalidDataException("select gameplay modes from 1 to 20");
-        if (o.AudioDistortion && !(o.AlienSound || o.WackierSounds || o.WackyInstruments || o.AdsrScrambler || o.VibratoPitch || o.DmaBitcrusher))
-            throw new InvalidDataException("select an available audio distortion patch");
+        if (o.AudioDistortion && (o.SelectedAudioDistortionModes.Length == 0 || o.SelectedAudioDistortionModes.Any(id => id < 0 || id > 17)))
+            throw new InvalidDataException("select audio distortion modes from 0 to 17");
         if (o.GameLogicCycleFrames is < 1 or > 3600) throw new InvalidDataException("cycle duration must be 1-3600 frames");
-        if (o.WackierSounds || o.WackyInstruments || o.AdsrScrambler || o.VibratoPitch || o.DmaBitcrusher)
-            throw new InvalidDataException("selected audio distortion patches are not implemented; use patch 0 only");
         if (o.TargetMusic && o.M64KeepStructure && o.M64Modes.Contains(27)) throw new InvalidDataException("M64 pointer mutation is unavailable");
         if (!(o.TargetMusic || o.TargetSounds || o.ShuffleSounds || o.RandomizeDl || o.RandomizeCollision || o.TargetModels || o.TargetGoddard ||
             o.RandomizeMarioColors || o.RandomizeSkybox || o.RandomizeText || o.RandomizeTextures || o.GlitchAnimations || o.GlitchHud ||

@@ -253,6 +253,7 @@ namespace Sm64DecompLevelViewer
                 LimboMario = limboMario,
                 LimboMarioMode = limboMarioMode,
                 AudioDistortion = audioDistortion,
+                AudioDistortionModes = audioDistortion ? _activeAudioDistortionModes.ToArray() : [],
                 AlienSound = alienSound,
                 WackierSounds = wackierSounds,
                 WackyInstruments = wackyInstruments,
@@ -830,6 +831,7 @@ namespace Sm64DecompLevelViewer
                 AlienSoundCheat = AudioDistortionCheck.IsChecked == true,
                 AudioDistortion = AudioDistortionCheck.IsChecked == true,
                 ActiveAudioDistortionModes = new List<int>(_activeAudioDistortionModes),
+                AudioDistortionVersion = 2,
                 GameLogicRandomizer = GameLogicRandomizerCheck.IsChecked == true,
                 ActiveGameLogicModes = new List<int>(_activeGameLogicModes),
                 GameLogicSimultaneous = _gameLogicSimultaneous,
@@ -942,7 +944,9 @@ namespace Sm64DecompLevelViewer
                 _activeAudioDistortionModes.Clear();
                 if (preset.ActiveAudioDistortionModes != null)
                 {
-                    _activeAudioDistortionModes.AddRange(preset.ActiveAudioDistortionModes);
+                    _activeAudioDistortionModes.AddRange(preset.AudioDistortionVersion < 2
+                        ? preset.ActiveAudioDistortionModes.Where(id => id == 0).Select(_ => 6)
+                        : preset.ActiveAudioDistortionModes);
                 }
                 else
                 {

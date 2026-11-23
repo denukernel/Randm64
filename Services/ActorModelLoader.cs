@@ -7,15 +7,16 @@ namespace Sm64DecompLevelViewer.Services;
 
 public static class ActorModelLoader
 {
-    public static VisualMesh Load(string projectRoot, string actor, string? geoLayout = null)
+    public static VisualMesh Load(string projectRoot, string actor, string? geoLayout = null,
+        IReadOnlyDictionary<string, int>? switchSelections = null)
     {
         string directory = Path.Combine(projectRoot, "actors", actor);
         string modelPath = Path.Combine(directory, "model.inc.c");
         var geo = new GeoLayoutParser();
-        var transforms = geo.ParseActorGeoLayout(Path.Combine(directory, "geo.inc.c"), geoLayout);
+        var transforms = geo.ParseActorGeoLayout(Path.Combine(directory, "geo.inc.c"), geoLayout, switchSelections: switchSelections);
         string modelSource=File.Exists(modelPath) ? ActorSourceReader.Read(modelPath) : "";
         var externalSources=new List<string>();
-        if (geo.DisplayListInstances.Count == 0)
+        if (geo.DisplayListInstances.Count == 0 && geo.SelectedRootLayout == null)
         {
             // A few original actors have no geo script. Render only top-level Gfx roots,
             // rather than drawing every nested display list again at the origin.
@@ -89,7 +90,11 @@ public static class ActorModelLoader
         var max = new Vector3(float.MinValue);
         var parser = new AnimationParser();
         int last = Math.Max(0, (animation?.FrameCount ?? 1) - 1);
-        foreach (int frame in Enumerable.Range(0, 9).Select(sample => sample * last / 8).Distinct())
+        var frames = animation?.Segments.Count > 0
+            ? animation.Segments.DistinctBy(s => (s.Clip, s.FirstFrame, s.FrameCount, s.Direction))
+                .SelectMany(s => new[] { s.TimelineStart, s.TimelineStart + s.FrameCount / 2, s.TimelineStart + s.FrameCount - 1 })
+            : Enumerable.Range(0, 9).Select(sample => sample * last / 8);
+        foreach (int frame in frames.Distinct())
         {
             parser.ApplyFrame(mesh, animation, frame, facing);
             foreach (var vertex in mesh.Vertices)

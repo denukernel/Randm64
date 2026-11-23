@@ -278,9 +278,26 @@ internal sealed class DisplayListInterpreter
             bool lightingEnabled = true;
             bool decalTexture = false;
             var textureCommands = new TextureCommandState();
-            foreach (var inst in displayListInstances)
+            int renderLayer = -1;
+            // The game queues geo display lists by render layer. Preserve shared
+            // state within each layer, without running alpha wings between metal body parts.
+            foreach (var inst in displayListInstances.OrderBy(instance => instance.RenderLayer))
             {
                 if (string.IsNullOrEmpty(inst.DisplayListName)) continue;
+                if (renderLayer != inst.RenderLayer)
+                {
+                    renderLayer = inst.RenderLayer;
+                    currentTextureSymbol = null;
+                    currentLightSymbol = null;
+                    textureEnabled = false;
+                    textureScale = Vector2.One;
+                    blendTextureWithShade = false;
+                    addressS = TextureAddressMode.Repeat;
+                    addressT = TextureAddressMode.Repeat;
+                    lightingEnabled = true;
+                    decalTexture = false;
+                    textureCommands = new TextureCommandState();
+                }
 
                 mesh.DisplayListNames.Add(inst.DisplayListName);
                 if (mesh.MainDisplayListName == null)
@@ -416,6 +433,8 @@ internal sealed class DisplayListInterpreter
             textureCommands.Track(type, match.Value);
             if (type == "geometry")
             {
+                if (Regex.IsMatch(match.Groups[2].Value, @"\bG_TEXTURE_GEN\b"))
+                    textureCommands.TextureGenerated = match.Groups[1].Value == "Set";
                 if (Regex.IsMatch(match.Groups[2].Value, @"\bG_LIGHTING\b"))
                     lightingEnabled = match.Groups[1].Value == "Set";
             }
@@ -433,7 +452,10 @@ internal sealed class DisplayListInterpreter
             }
             else if (type == "combine")
             {
-                blendTextureWithShade = match.Groups[1].Value == "G_CC_BLENDRGBFADEA";
+                // Both modes use (TEXEL0 - SHADE) * TEXEL0_ALPHA + SHADE for RGB.
+                // BLENDRGBA uses shade alpha; BLENDRGBFADEA uses environment alpha.
+                // Opacity is handled separately from this RGB/material classification.
+                blendTextureWithShade = match.Groups[1].Value is "G_CC_BLENDRGBA" or "G_CC_BLENDRGBFADEA";
                 decalTexture = match.Groups[1].Value.StartsWith("G_CC_DECAL") || match.Groups[1].Value == "G_CC_REPLACE";
             }
             else if (type == "textureScale")
@@ -583,7 +605,7 @@ internal sealed class DisplayListInterpreter
                         { SourceTextureRestore = textureCommands.Snapshot(), SourceTextureImage = currentTextureSymbol, SourceTextureEnabled = textureEnabled, SourceDisplayList = actualDlName, SourceCommandIndex = triangleCommands[pos], SourceTrianglePart = 0, ShadeLightSymbol = currentLightSymbol, BlendTextureWithShade = textureEnabled && blendTextureWithShade,
                             TextureOffset = textureEnabled ? textureCommands.ImageOffset : Vector2.Zero,
                             TextureAddressS = addressS, TextureAddressT = addressT,
-                            LightingEnabled = lightingEnabled, DecalTexture = textureEnabled && decalTexture });
+                            TextureGenerated = textureEnabled && textureCommands.TextureGenerated, LightingEnabled = lightingEnabled, DecalTexture = textureEnabled && decalTexture });
                 }
                 if (v4 < rspVertexBuffer.Length && v5 < rspVertexBuffer.Length && v6 < rspVertexBuffer.Length)
                 {
@@ -591,7 +613,7 @@ internal sealed class DisplayListInterpreter
                         { SourceTextureRestore = textureCommands.Snapshot(), SourceTextureImage = currentTextureSymbol, SourceTextureEnabled = textureEnabled, SourceDisplayList = actualDlName, SourceCommandIndex = triangleCommands[pos], SourceTrianglePart = 1, ShadeLightSymbol = currentLightSymbol, BlendTextureWithShade = textureEnabled && blendTextureWithShade,
                             TextureOffset = textureEnabled ? textureCommands.ImageOffset : Vector2.Zero,
                             TextureAddressS = addressS, TextureAddressT = addressT,
-                            LightingEnabled = lightingEnabled, DecalTexture = textureEnabled && decalTexture });
+                            TextureGenerated = textureEnabled && textureCommands.TextureGenerated, LightingEnabled = lightingEnabled, DecalTexture = textureEnabled && decalTexture });
                 }
             }
             else if (type == "tri1")
@@ -607,7 +629,7 @@ internal sealed class DisplayListInterpreter
                         { SourceTextureRestore = textureCommands.Snapshot(), SourceTextureImage = currentTextureSymbol, SourceTextureEnabled = textureEnabled, SourceDisplayList = actualDlName, SourceCommandIndex = triangleCommands[pos], SourceTrianglePart = 0, ShadeLightSymbol = currentLightSymbol, BlendTextureWithShade = textureEnabled && blendTextureWithShade,
                             TextureOffset = textureEnabled ? textureCommands.ImageOffset : Vector2.Zero,
                             TextureAddressS = addressS, TextureAddressT = addressT,
-                            LightingEnabled = lightingEnabled, DecalTexture = textureEnabled && decalTexture });
+                            TextureGenerated = textureEnabled && textureCommands.TextureGenerated, LightingEnabled = lightingEnabled, DecalTexture = textureEnabled && decalTexture });
                 }
             }
         }
