@@ -170,6 +170,39 @@ The initial bridge supports position, pitch, yaw, and roll edits for existing no
 
 If KernelN64 is not running, live editing shows a waiting status and retries automatically. Open the updated KernelN64 build, load the selected ROM, and enter the selected level and area. Use **Stop Live Editing** to cancel waiting.
 
+### Build saved edits for a Lua mod
+
+Save your level, music, or Chaos Engine changes in the decomp repository. In
+**Build Options > Target Platform**, choose **Lua Folder (RAM)** and click
+**Build Lua Folder**. The Makefile rebuilds the US N64 ELF and packages the
+linked code, level data, and available compiled M64 sequences under `build/lua`.
+The build log shows the generated folder, which contains `entry.lua` and its
+compiled assets.
+
+Open vanilla SM64 US or a compatible extended US ROM in KernelN64. Use
+**Tools > Lua Scripting > Add Mod Folder** and select the generated `entry.lua`.
+KernelN64 preselects `actor.lua`, which runs the same entry.
+
+Place a runtime script at `lua/entry.lua` in the decomp repository to include it
+automatically. For multiple includes, create `lua/ram-mod.json` with an
+`includes` array of Lua paths relative to `lua/`. Those scripts run in the
+listed order. Their Lua and binary dependencies are available under
+`randm64_includes/` in the generated bundle.
+
+The same manifest accepts a `patches` array. Each patch names a linked
+`section` or numeric M64 `sequence`, an optional byte `offset`, a guest
+`address`, and the original bytes in a hex string named `expected`. The
+entry checks every expected RAM slice first, then applies the compiled bytes.
+Linked addresses can be segmented or differ from the running ROM, so the
+manifest uses guest addresses verified for the target ROM and game state.
+
+With a KernelN64 build that supports `mod.load_bin`, the generated entry also
+replaces changed M64 sequences when they next load on verified vanilla US or
+extended US. Build with a vanilla US base ROM so changed sequences can be
+identified. Re-enter the area or otherwise restart the song after running the
+entry. A replacement must fit the game's temporary sequence pool. Restart the
+ROM to restore music that is already in the game's cache.
+
 The bridge checks the running ROM hash, level, area, and original spawn record. Missing or ambiguous objects stop the session. Communication stays on the local machine through port `64640`, and memory writes run on the emulated CPU thread.
 
 Macro objects use their original packed spawn record, preset, behavior, and parameters for matching. Dialog IDs remain unchanged. Pitch and roll for macro and special objects, custom special layouts with unknown extra fields, Mario, new objects, and live geometry or collision editing are not supported. Unresolved macro parameter expressions are shown as unavailable instead of guessed. Special objects are matched by preset behavior, model, area, parent, parameters, and expected transform. Each successful update advances the expected transform only after acknowledgment. Ambiguous or externally moved objects are rejected; reload the area and reconnect to restore a source-based match. Behaviors can overwrite transforms during gameplay. Save source edits and rebuild for persistent changes. Offline bridge checks pass; gameplay validation is still outstanding.

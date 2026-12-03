@@ -317,7 +317,7 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 
-                <Button x:Name="BuildButton" Grid.Column="1" Content="Build &amp; Run" Click="Build_Click" Background="{StaticResource AccentBrush}" BorderThickness="0" Foreground="White" Width="100" FontWeight="Bold"/>
+                <Button x:Name="BuildButton" Grid.Column="1" Content="Build &amp; Run" Click="Build_Click" Background="{StaticResource AccentBrush}" BorderThickness="0" Foreground="White" MinWidth="100" Padding="10,4" FontWeight="Bold"/>
                 <Button Grid.Column="2" Content="Cancel" Click="Cancel_Click" Margin="10,0,0,0" Width="80"/>
             </Grid>
         </Border>

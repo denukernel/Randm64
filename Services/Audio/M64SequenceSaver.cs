@@ -2,7 +2,8 @@ using System.IO;
 
 namespace Sm64DecompLevelViewer.Services;
 
-internal readonly record struct M64ChannelStart(byte Channel, int PointerOffset, int Offset, int Tick);
+internal readonly record struct M64ChannelStart(byte Channel, int PointerOffset, int Offset, int Tick,
+    int Allocation = 0, bool CanInheritFormat = false);
 
 // Preserve the original sequence, including all embedded scripts/tables, and
 // append replacement streams only for edited channel segments. Absolute pointers
@@ -11,6 +12,8 @@ internal sealed class M64SequenceSaver(byte[]? source, IReadOnlyList<M64ChannelS
     IReadOnlyList<M64Track> baseline, int sourceEndTick)
 {
     private sealed class LayerCapacityException : InvalidOperationException { }
+    private sealed record ChannelScript(List<byte[]> Commands, Dictionary<int, int> Layers,
+        bool Large, bool LargeBeforeDelay);
     private byte[]? _expected = source;
     private Dictionary<byte, byte> _overflowOrigins = new();
 
@@ -46,9 +49,12 @@ internal sealed class M64SequenceSaver(byte[]? source, IReadOnlyList<M64ChannelS
             .Concat(tracks.Where(t => t.Notes.Count > 0).Select(t => t.ChannelIndex)).ToHashSet();
         foreach (var track in staged.ToList())
         {
+            var old = baseline.FirstOrDefault(t => t.ChannelIndex == track.ChannelIndex);
+            // Preview data from untouched scripted channels is not used to
+            // encode their notes, even when a channel control changes.
+            if (old != null && SameNotes(old.Notes, track.Notes)) continue;
             var layers = M64LayerPlanner.Split(track.Notes, int.MaxValue);
             if (layers.Count <= 4) continue;
-            var old = baseline.FirstOrDefault(t => t.ChannelIndex == track.ChannelIndex);
             var added = old == null ? null : AddedNotes(old.Notes, track.Notes);
             List<List<M64Note>> extraLayers;
             if (added != null && M64LayerPlanner.Split(old!.Notes, int.MaxValue).Count <= 4)
@@ -131,15 +137,17 @@ internal sealed class M64SequenceSaver(byte[]? source, IReadOnlyList<M64ChannelS
                     throw new InvalidOperationException("Removing scripted channels is not supported. The original file was preserved.");
                 var addedTracks = tracks.Where(t => t.Notes.Count > 0 && baseline.All(old => old.ChannelIndex != t.ChannelIndex)).ToList();
                 var relocatedPointers = addedTracks.Count > 0 ? WriteAddedChannels(writer, source, addedTracks, origins) : new Dictionary<int, int>();
+                var inheritedLarge = new Lazy<HashSet<M64ChannelStart>>(() => InheritedLargeStarts(source));
                 foreach (var track in tracks.Where(t => baseline.Any(old => old.ChannelIndex == t.ChannelIndex)))
                 {
                     var old = baseline.Single(t => t.ChannelIndex == track.ChannelIndex);
                     bool settingsChanged = old.Volume != track.Volume || old.Instrument != track.Instrument || old.Bank != track.Bank;
-                    if (!settingsChanged && SameNotes(old.Notes, track.Notes)) continue;
+                    bool notesChanged = !SameNotes(old.Notes, track.Notes);
+                    if (!settingsChanged && !notesChanged) continue;
                     var segments = starts.Where(s => s.Channel == track.ChannelIndex).OrderBy(s => s.Tick).ToList();
                     if (segments.Count == 0 || segments.GroupBy(s => s.Tick).Any(g => g.Count() > 1))
                         throw new InvalidOperationException($"Channel {track.ChannelIndex} has ambiguous script starts; it cannot safely be reconstructed.");
-                    if (track.Notes.Any(n => n.StartTick < segments[0].Tick || (long)n.StartTick + n.DurationTicks > sourceEndTick))
+                    if (notesChanged && track.Notes.Any(n => n.StartTick < segments[0].Tick || (long)n.StartTick + n.DurationTicks > sourceEndTick))
                         throw new InvalidOperationException($"Channel {track.ChannelIndex}: edited notes must fit inside the original sequence timeline (ending at tick {sourceEndTick}).");
                     for (int i = 0; i < segments.Count; i++)
                     {
@@ -147,20 +155,23 @@ internal sealed class M64SequenceSaver(byte[]? source, IReadOnlyList<M64ChannelS
                         int end = i + 1 < segments.Count ? segments[i + 1].Tick : sourceEndTick;
                         var notes = track.Notes.Where(n => n.StartTick >= segment.Tick && n.StartTick < end).ToList();
                         var oldNotes = old.Notes.Where(n => n.StartTick >= segment.Tick && n.StartTick < end).ToList();
-                        if (!settingsChanged && SameNotes(oldNotes, notes)) continue;
-                        if (notes.Any(n => (long)n.StartTick + n.DurationTicks > end))
+                        bool segmentNotesChanged = notesChanged && !SameNotes(oldNotes, notes);
+                        if (!settingsChanged && !segmentNotesChanged) continue;
+                        if (segmentNotesChanged && notes.Any(n => (long)n.StartTick + n.DurationTicks > end))
                             throw new InvalidOperationException($"Channel {track.ChannelIndex}: a note crosses a scripted channel restart at tick {end}. Shorten it or move it before saving.");
-                        var added = AddedNotes(oldNotes, notes);
+                        var added = segmentNotesChanged ? AddedNotes(oldNotes, notes) : [];
                         bool preserveLayers = added != null;
                         var layers = preserveLayers && added!.Count == 0 ? new List<List<M64Note>>() : M64LayerPlanner.Split(added ?? notes);
                         (int Offset, List<int> Pointers) replacement;
-                        try { replacement = WriteReplacementChannel(writer, source, segment, layers.Count, track, old, preserveLayers, requireLarge: !allowInheritedLarge); }
+                        bool requireLarge = segmentNotesChanged && !allowInheritedLarge
+                            && !(segment.CanInheritFormat && inheritedLarge.Value.Contains(segment));
+                        try { replacement = WriteReplacementChannel(writer, source, segment, layers.Count, track, old, preserveLayers, requireLarge); }
                         catch (LayerCapacityException)
                         {
                             // Reuse occupied slots only if the original layers contain
                             // fully understood note commands, without hidden effects.
                             layers = M64LayerPlanner.Split(notes);
-                            replacement = WriteReplacementChannel(writer, source, segment, layers.Count, track, old, false, requireLarge: !allowInheritedLarge);
+                            replacement = WriteReplacementChannel(writer, source, segment, layers.Count, track, old, false, requireLarge);
                         }
                         var pointers = new List<int>();
                         for (int l = 0; l < layers.Count; l++)
@@ -327,13 +338,32 @@ internal sealed class M64SequenceSaver(byte[]? source, IReadOnlyList<M64ChannelS
         }
         return replacement.Offset;
     }
-    private static (int Offset, List<int> Pointers) WriteReplacementChannel(BinaryWriter writer, byte[] data, M64ChannelStart segment,
-        int layerCount, M64Track track, M64Track old, bool preserveLayers, bool requireLarge = true)
+    private HashSet<M64ChannelStart> InheritedLargeStarts(byte[] data)
+    {
+        // seq_startchannel keeps the allocated channel's format. Only infer it
+        // when no reachable channel script can change it through cross-channel
+        // or dynamic commands and an earlier start had time to run.
+        var scripts = new Dictionary<int, ChannelScript>();
+        try
+        {
+            foreach (int offset in starts.Select(start => start.Offset).Distinct())
+                scripts.Add(offset, ReadChannelScript(data, offset));
+        }
+        catch (InvalidOperationException)
+        {
+            return [];
+        }
+        return starts.Where(start => start.CanInheritFormat && starts.Any(earlier =>
+            earlier.Channel == start.Channel && earlier.Allocation == start.Allocation
+            && earlier.Tick < start.Tick && scripts[earlier.Offset].LargeBeforeDelay)).ToHashSet();
+    }
+
+    private static ChannelScript ReadChannelScript(byte[] data, int offset)
     {
         var commands = new List<byte[]>();
         var originalLayers = new Dictionary<int, int>();
-        int pos = segment.Offset, tick = 0;
-        bool large = false;
+        int pos = offset, tick = 0;
+        bool large = false, largeBeforeDelay = false, yielded = false;
         while (pos < data.Length)
         {
             int start = pos;
@@ -348,36 +378,48 @@ internal sealed class M64SequenceSaver(byte[]? source, IReadOnlyList<M64ChannelS
                 pos += 2;
                 continue;
             }
-            if (cmd == 0xc4) large = true;
+            if (cmd == 0xc4)
+            {
+                large = true;
+                if (!yielded) largeBeforeDelay = true;
+            }
             else if (cmd == 0xfd)
             {
+                yielded = true;
                 if (pos >= data.Length) throw new InvalidOperationException("Truncated channel delay.");
                 int delay = data[pos++];
                 if ((delay & 128) != 0)
                 { if (pos >= data.Length) throw new InvalidOperationException("Truncated channel delay."); delay = ((delay & 127) << 8) | data[pos++]; }
                 tick += delay;
             }
-            else if (cmd == 0xfe) tick++;
+            else if (cmd == 0xfe) { yielded = true; tick++; }
             else if (cmd is 0xc1 or 0xc6 or 0xdf or 0xe0 or 0xdd or 0xdc or 0xdb or 0xd9 or 0xd8 or 0xd7 or 0xd6 or 0xd4 or 0xd3 or 0xd2 or 0xd1 or 0xe3 or 0xe5 or 0xe6 or 0xeb) pos++;
             else if (cmd is 0xda or 0xde) pos += 2; // envelope pointer or raw frequency scale
             else if (cmd is 0xe1 or 0xe2) pos += 3;
             else if (cmd is >= 0x60 and <= 0x6f) { } // channel priority
             else throw new InvalidOperationException($"Channel script command 0x{cmd:X2} needs preservation that this note export does not yet support. The original file was kept.");
             if (pos > data.Length) throw new InvalidOperationException("Truncated channel script.");
-            var bytes = data[start..pos];
-            if (cmd == 0xdf && track.Volume != old.Volume) bytes[1] = track.Volume;
-            if (cmd == 0xc1 && track.Instrument != old.Instrument) bytes[1] = track.Instrument;
-            if (cmd == 0xc6 && track.Bank != old.Bank) bytes[1] = track.Bank;
-            commands.Add(bytes);
+            commands.Add(data[start..pos]);
         }
-        if ((requireLarge && !large) || commands.Count == 0 || commands[^1][0] != 0xff)
+        if (commands.Count == 0 || commands[^1][0] != 0xff)
+            throw new InvalidOperationException($"Channel script at 0x{offset:X} does not have a complete ending.");
+        return new ChannelScript(commands, originalLayers, large, largeBeforeDelay);
+    }
+
+    private static (int Offset, List<int> Pointers) WriteReplacementChannel(BinaryWriter writer, byte[] data, M64ChannelStart segment,
+        int layerCount, M64Track track, M64Track old, bool preserveLayers, bool requireLarge = true)
+    {
+        var script = ReadChannelScript(data, segment.Offset);
+        var originalLayers = script.Layers;
+        bool rewritesNotes = !preserveLayers || layerCount > 0;
+        if (requireLarge && rewritesNotes && !script.Large)
             throw new InvalidOperationException($"Channel {segment.Channel} at 0x{segment.Offset:X} does not use a complete large-note script; it cannot safely be reconstructed.");
         if (preserveLayers && originalLayers.Count + layerCount > 4)
             throw new LayerCapacityException();
         if (!preserveLayers)
             foreach (int layerOffset in originalLayers.Values) ValidateSimpleLayer(data, layerOffset);
         int offset = CheckedOffset(writer);
-        writer.Write((byte)0xc4);
+        if (rewritesNotes) writer.Write((byte)0xc4);
         if (preserveLayers)
             foreach (var layer in originalLayers)
             { writer.Write((byte)(0x90 | layer.Key)); writer.Write((byte)(layer.Value >> 8)); writer.Write((byte)layer.Value); }
@@ -388,7 +430,13 @@ internal sealed class M64SequenceSaver(byte[]? source, IReadOnlyList<M64ChannelS
         if (track.Bank != old.Bank) writer.Write(new byte[] { 0xc6, track.Bank });
         if (track.Instrument != old.Instrument) writer.Write(new byte[] { 0xc1, track.Instrument });
         if (track.Volume != old.Volume) writer.Write(new byte[] { 0xdf, track.Volume });
-        foreach (var command in commands) writer.Write(command);
+        foreach (var command in script.Commands)
+        {
+            if (command[0] == 0xdf && track.Volume != old.Volume) command[1] = track.Volume;
+            if (command[0] == 0xc1 && track.Instrument != old.Instrument) command[1] = track.Instrument;
+            if (command[0] == 0xc6 && track.Bank != old.Bank) command[1] = track.Bank;
+            writer.Write(command);
+        }
         return (offset, pointers);
     }
 

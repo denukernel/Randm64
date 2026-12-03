@@ -88,6 +88,10 @@ namespace Sm64DecompLevelViewer.Services.Audio
                 int pos = seqStartOffset;
                 var channelSegments = new List<ChannelSegment>();
                 var visitedSeqOffsets = new Dictionary<int, int>();
+                var channelAllocations = new int[16];
+                var allocatedChannels = new bool[16];
+                // Later audio interpreters have different channel yield opcodes.
+                bool linearChannelStarts = region is "us" or "jp";
                 int seqTick = 0;
                 LoopStartTick = 0;
 
@@ -110,7 +114,7 @@ namespace Sm64DecompLevelViewer.Services.Audio
                         byte ch = (byte)(cmd & 0x0F);
                         _chanPointerLocations[ch] = pos; // points to the 16-bit offset
                         int chOffset = (data[pos++] << 8) | data[pos++];
-                        saveStarts.Add(new(ch, pos - 2, chOffset, seqTick));
+                        saveStarts.Add(new(ch, pos - 2, chOffset, seqTick, channelAllocations[ch], allocatedChannels[ch]));
                         channelSegments.Add(new ChannelSegment { ChannelIndex = ch, Offset = chOffset, StartTick = seqTick });
                     }
                     else if (cmd == 0xfd) // seq_delay
@@ -126,8 +130,20 @@ namespace Sm64DecompLevelViewer.Services.Audio
                         int jumpOffset = (data[pos++] << 8) | data[pos++];
                         pos = jumpOffset;
                     }
+                    else if (cmd is 0xd6 or 0xd7) // free/reallocate channels, resetting their note format
+                    {
+                        int mask = (data[pos++] << 8) | data[pos++];
+                        for (int channel = 0; channel < 16; channel++)
+                            if ((mask & (1 << channel)) != 0)
+                            {
+                                channelAllocations[channel]++;
+                                allocatedChannels[channel] = cmd == 0xd7;
+                            }
+                    }
                     else
                     {
+                        if (cmd is not (0x00 or 0xd3 or 0xdb or 0xdc or 0xdd))
+                            linearChannelStarts = false;
                         if (cmd == 0xdd || cmd == 0xdc)
                         {
                             // US/EU: settempo is unsigned; addtempo is signed.
@@ -141,6 +157,14 @@ namespace Sm64DecompLevelViewer.Services.Audio
                 }
 
                 saveEndTick = seqTick;
+                // A loop can return to a restart after freeing its channel.
+                for (int i = 0; i < saveStarts.Count; i++)
+                {
+                    var start = saveStarts[i];
+                    bool stable = start.CanInheritFormat && linearChannelStarts && (!HasSequenceLoop || start.Tick < LoopStartTick
+                        || start.Allocation == channelAllocations[start.Channel]);
+                    saveStarts[i] = start with { CanInheritFormat = stable };
+                }
                 SequenceEndTick = seqTick;
                 Tempo = (byte)Math.Clamp(TempoMap.GetTempoAt(0), 1, 255);
 

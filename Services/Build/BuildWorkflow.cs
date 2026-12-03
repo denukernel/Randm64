@@ -34,20 +34,29 @@ internal sealed class BuildWorkflow
         try
         {
             if (_settings == null) throw new InvalidOperationException("No settings provided for building.");
+            bool luaBuild = _settings.BuildLuaFolder;
             var profile = RepositoryBuildProfile.Load(_projectRoot);
             string? error = profile.Validate(_settings);
             if (error != null) throw new InvalidOperationException(error);
             Audio.M64Integrity.ValidateBuildInputs(_projectRoot, _settings.BuildVersion);
-            string artifact = profile.ArtifactPath(_settings);
+            string? luaDirectory = null;
+            if (luaBuild)
+            {
+                LuaModBuild.Validate(profile, _settings);
+                LuaModBuild.InstallRule(profile.Root);
+                profile = RepositoryBuildProfile.Load(_projectRoot);
+                luaDirectory = LuaModBuild.BuildDirectory(profile, _settings);
+            }
+            string artifact = luaDirectory == null ? profile.ArtifactPath(_settings) : Path.Combine(profile.Root, luaDirectory, "mods");
             bool pc = _settings.BuildTargetPlatform == "PC";
             _report(new BuildProgress(Title: "BUILDING " + profile.Name, Status: "Preparing build..."));
             ReportLog($"> Repository: {profile.Name}\n> Output: {artifact}\n");
 
             if (pc) await new PcPortPatcher(_projectRoot, ReportLog).PatchPcPortFilesAsync();
             bool wsl = !pc || _settings.BuildEnvironment != "MSYS2";
-            bool cleaned = wsl && _runProcess == null
+            bool cleaned = !luaBuild && (wsl && _runProcess == null
                 ? await BuildConfigurationState.PrepareWslAsync(profile, _settings, ReportLog)
-                : BuildConfigurationState.Prepare(profile, _settings);
+                : BuildConfigurationState.Prepare(profile, _settings));
             if (cleaned)
                 ReportLog("> Build configuration changed; invalidated incompatible target outputs.\n");
 
@@ -58,15 +67,16 @@ internal sealed class BuildWorkflow
             // Pending is written only for an actual transition, not first-time adoption.
             if (cleanTools) File.WriteAllText(hostMarker, "pending");
             cacheKey = BuildConfigurationState.RepositoryKey(_projectRoot) + "|" + BuildConfigurationState.Signature(profile, _settings);
-            string command = BuildToolState.PreparationCommand(_projectRoot, _settings, cleanTools) + " && "
-                + BuildCommandFactory.CreateMakeArguments(profile, _settings);
+            string makeArguments = luaDirectory == null ? BuildCommandFactory.CreateMakeArguments(profile, _settings)
+                : LuaModBuild.MakeArguments(profile, _settings, luaDirectory);
+            string preparation = BuildToolState.PreparationCommand(_projectRoot, _settings, cleanTools);
             string bootstrap = ColdToolBootstrap.Command(profile, _settings, cleanTools);
             if (bootstrap.Length > 0)
             {
                 ReportLog("> Bootstrapping missing host tools with the selected parallel job count.\n");
-                command = BuildToolState.PreparationCommand(_projectRoot, _settings, cleanTools) + " && " + bootstrap + " && "
-                    + BuildCommandFactory.CreateMakeArguments(profile, _settings);
+                preparation += " && " + bootstrap;
             }
+            string command = preparation + " && " + makeArguments;
             if (!ToolchainChecks.ContainsKey(cacheKey))
             {
                 string requirements = pc ? "command -v make >/dev/null && command -v python3 >/dev/null && command -v gcc >/dev/null"
@@ -77,26 +87,44 @@ internal sealed class BuildWorkflow
             _report(new BuildProgress(Status: "Building..."));
             var make = Stopwatch.StartNew();
             var startInfo = BuildProcessFactory.Create(_projectRoot, _settings, command);
-            int exitCode = _runProcess != null ? await _runProcess(startInfo, ReportLog) : await RunProcessAsync(startInfo, command);
+            string? luaOutput = null;
+            void ReportMake(string text)
+            {
+                ReportLog(text);
+                if (luaDirectory == null) return;
+                foreach (string line in text.Split('\n'))
+                    if (line.StartsWith(LuaModBuild.OutputPrefix, StringComparison.Ordinal))
+                        luaOutput = line[LuaModBuild.OutputPrefix.Length..].TrimEnd('\r');
+            }
+            int exitCode = _runProcess != null ? await _runProcess(startInfo, ReportMake) : await RunProcessAsync(startInfo, command, ReportMake);
             ReportLog($"> Make: {make.Elapsed.TotalMilliseconds:F0} ms\n");
             if (exitCode != 0)
             {
                 ToolchainChecks.TryRemove(cacheKey, out _);
                 throw new InvalidOperationException($"make failed with exit code {exitCode}. See the build output for the repository toolchain or dependency requirements.");
             }
-            _builtArtifact = new BuildArtifactLocator(profile, _settings).FindArtifactPath();
-            if (_builtArtifact == null) throw new InvalidOperationException("make reported success, but the expected ROM/native executable was not found: " + artifact);
-            if (!pc && _settings.BuildCorruptorRom)
-                await BuildCorruptorRomAsync(profile, _builtArtifact);
+            if (luaDirectory != null)
+            {
+                string mod = LuaModBuild.FindOutput(profile.Root, luaDirectory, luaOutput);
+                ReportLog($"> Lua mod folder: {mod}\n> Entry in KernelN64: entry.lua (actor.lua opens the same entry)\n"
+                    + "> Open the vanilla or compatible extended US ROM and use Lua Scripting > Add Mod Folder.\n");
+            }
+            else
+            {
+                _builtArtifact = new BuildArtifactLocator(profile, _settings).FindArtifactPath();
+                if (_builtArtifact == null) throw new InvalidOperationException("make reported success, but the expected ROM/native executable was not found: " + artifact);
+                if (!pc && _settings.BuildCorruptorRom)
+                    await BuildCorruptorRomAsync(profile, _builtArtifact);
+            }
             BuildToolState.Remember(_projectRoot);
             ToolchainChecks[cacheKey] = 0;
-            BuildConfigurationState.RecordSuccess(profile, _settings);
+            if (!luaBuild) BuildConfigurationState.RecordSuccess(profile, _settings);
             if (_saveSettings != null) _saveSettings(_settings);
             else if (_runProcess == null) new SettingsService().SaveSettings(_settings);
             _isBuildSuccessful = true;
             _report(new BuildProgress(Tone: BuildTone.Success, Status: "Build Succeeded!"));
             ReportLog("> BUILD SUCCESSFUL!\n");
-            if (_settings.AutoRunEmulator) LaunchEmulator();
+            if (!luaBuild && _settings.AutoRunEmulator) LaunchEmulator();
         }
         catch (Exception ex)
         {
@@ -162,18 +190,19 @@ internal sealed class BuildWorkflow
         }
     }
 
-    private async Task<int> RunProcessAsync(ProcessStartInfo info, string command)
+    private async Task<int> RunProcessAsync(ProcessStartInfo info, string command, Action<string>? report = null)
     {
+        report ??= ReportLog;
         if (info.FileName == "wsl.exe")
         {
-            var result = await WslBuildSessions.RunAsync(_projectRoot, command, ReportLog);
+            var result = await WslBuildSessions.RunAsync(_projectRoot, command, report);
             ReportLog($"> WSL connection: {result.ConnectionMilliseconds:F0} ms ({(result.Reused ? "reused" : "started")})\n");
             ReportLog($"> Command in WSL: {result.CommandMilliseconds:F0} ms\n");
             return result.ExitCode;
         }
         using var process = new Process { StartInfo = info };
-        process.OutputDataReceived += (_, e) => { if (e.Data != null) ReportLog(e.Data + "\n"); };
-        process.ErrorDataReceived += (_, e) => { if (e.Data != null) ReportLog(e.Data + "\n"); };
+        process.OutputDataReceived += (_, e) => { if (e.Data != null) report(e.Data + "\n"); };
+        process.ErrorDataReceived += (_, e) => { if (e.Data != null) report(e.Data + "\n"); };
         process.Start(); process.BeginOutputReadLine(); process.BeginErrorReadLine();
         await Task.Run(() => process.WaitForExit());
         return process.ExitCode;
