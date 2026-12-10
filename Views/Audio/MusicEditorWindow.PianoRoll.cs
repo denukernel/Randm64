@@ -171,7 +171,7 @@ public partial class MusicEditorWindow
                 {
                     // Clamp maxTick to 60000 ticks to avoid rendering OOM/hang on corrupted files
                     double realMax = allNotes.Max(n => n.StartTick + n.DurationTicks);
-                    maxTick = Math.Min(60000, realMax);
+                    maxTick = Math.Min(SequencerNoteEffects.LastVisibleTick, realMax);
                 }
             }
 
@@ -190,7 +190,7 @@ public partial class MusicEditorWindow
         private void DrawNoteRect(M64Note note)
         {
             if (note.Pitch > MAX_NOTE_PITCH || note.Pitch < MIN_NOTE_PITCH) return;
-            if (note.StartTick > 60000) return; // Ignore corrupted note rendering beyond limit
+            if (note.StartTick > SequencerNoteEffects.LastVisibleTick) return; // Ignore corrupted note rendering beyond limit
 
             double left = note.StartTick * (BEAT_WIDTH / _ticksPerBeat);
             double top = (MAX_NOTE_PITCH - note.Pitch) * KEY_HEIGHT;

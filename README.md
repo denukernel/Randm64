@@ -14,15 +14,15 @@ Randm64 edits source projects. It does not import compiled ROM hacks as editable
 
 | Tool | What You Can Do |
 | --- | --- |
-| Level Editor | Explore visual geometry and collision, select actors, edit positions and rotations, and drop objects onto the ground. |
-| Mesh Editor | Edit collision vertices, triangles, surface types, and water boxes alongside the level viewport. |
-| Actor Editor | Inspect actor models, textures, and animation previews. |
-| Music Editor | Edit M64 notes, instruments, and channels. Preview with SM64 samples or the explicit MIDI option. |
-| Sound Editor | Browse extracted samples, preview audio, export WAV files, and replace samples. |
-| Text Editor | Edit individual dialogs and preview pages while preserving source macros. |
+| Level Editor | Add and edit normal, macro, and special objects. Assign area music and edit supported intro camera paths. |
+| Mesh Editor | Edit visual geometry and collision in the viewport, paint textures and surface types, place boxes, import static models, and edit water boxes. |
+| Actor Editor | Inspect model variants, preview animations frame by frame, and replace textures. |
+| Music Editor | Import MIDI, edit M64 notes in the piano roll, duplicate channels, apply note effects, and inspect sequence structure. |
+| Sound Editor | Trace regional sample usage, preview extracted samples, export WAV files, and replace or restore samples. |
+| Text and Dialogue Editor | Search and edit dialogue, menus, and supported text source files. Preview individual dialogue pages while preserving source macros. |
 | Warp and Painting Editors | Edit warp connections and supported painting settings. |
 | Behavior Builder | Configure a custom object and review generated source before creating it. |
-| Chaos Engine | Apply configurable effects to supported game assets and source code, with presets and run reports. |
+| Chaos Engine | Apply seeded effects to supported game assets and source code, organize presets into reusable queues, and review run reports. |
 | Build and Patch Tools | Configure repository builds, inspect build output, manage source patches, and translate supported ROM addresses. |
 | Star and Objective Editor | Inspect stock objective candidates, verify star parameter encoding against project source, edit supported star indices and act visibility, and navigate to related objects. |
 | Visual Warp Map | Browse declared level and area connections, inspect missing or ambiguous destinations, and open the existing warp editor. |
@@ -31,7 +31,25 @@ Randm64 edits source projects. It does not import compiled ROM hacks as editable
 | Project Object Search | Search normal, macro, and special placements by behavior, model, preset, and raw parameters, with level, area, and type filters. |
 | Source Editor | Assemble draggable C blocks for Mario, Goddard, behaviors, camera, audio, menu, engine, and other project sources; preview and save scoped function hooks or manual source edits. |
 
-### Visual source editor
+### Levels, Meshes, and Cutscenes
+
+- In the **Level Editor**, add normal, macro, or special objects at the camera target. Use the ground command to place the selected object on terrain at its current X/Z position.
+- In **Mesh editor** mode, move vertices or faces, paint textures onto faces, and assign collision surface types. Choose whether to edit visual geometry, collision, or both where vertices match. Save pending mesh edits before placing a box.
+- In the **Mesh Editor**, use **Import 3D model** to preview and place static OBJ, glTF/GLB, FBX, Collada, 3DS, PLY, or STL geometry. Supported base-color textures are converted to N64 RGBA16. Use **Move / assemble model…** to reposition, rotate, scale, or retexture an existing import and move its matching collision.
+- In the **Cutscene** tab, edit the supported intro camera position and focus splines. A playable preview requires at least four control points on each path. Projects with the required actor data can show Peach and Lakitu during preview.
+
+### Music, Sound, and Actor Previews
+
+- Use **Level music** in the Level Editor to set the current area's background sequence or change a supported shared intro cue. **Edit sequence notes...** opens the extracted M64 file when available. Editing a shared sequence affects every event that uses it after rebuilding.
+- In the **Music Editor**, draw, move, resize, or delete piano-roll notes and apply effects such as quantization, swing, arpeggiation, and note echo. Preview with SM64 samples or Windows General MIDI. Use **Diagnose M64** for structural checks or **View Disassembly** for WSL-based disassembly.
+- In the **Sound Editor**, choose a region and use **refresh usage** to trace sequence notes and gameplay sound requests. The details show bank references and available source evidence. Unresolved runtime paths are labeled **unconfirmed**. Treat the labels as a regional source analysis.
+- In the **Actor Editor**, switch supported model variants and step through animations. For Mario, choose **Game actions (connected)** to preview supported action sequences in place or **Individual clips (optional)** to inspect raw animations.
+
+### Chaos Engine Presets and Previews
+
+Queue saved presets in the order you want to run them. Save or load the queue as a `.ceq` file. Enable **Accumulate Corruptions** to layer the presets, or clear it to restore clean backups before each preset. In **Configure M64 Corruption Modes...**, choose a preview sequence and use **Sequencer** to compare original and corrupted notes before applying the effects. The [Chaos Engine audio distortion guide](docs/audio-distortions.md) lists the available effects and supported audio engines.
+
+### Visual Source Editor
 
 Open **Source editor · code blocks** from the main tools panel or dashboard, **Code blocks** from the Level Editor, or **Code blocks** in the Behavior Builder. Choose a module, source file, and function. The module browser uses the selected project files, including Mario action files and `src/goddard/`; **all source** also includes project headers, level sources, and actor sources.
 
@@ -49,18 +67,13 @@ Use **Preview block changes**, review the diff, then **Save previewed changes**.
 
 Block metadata is stored with the generated section so saved hook programs reopen visually. Manually changed managed sections are protected from visual replacement. **Save blocks** and **Load blocks** use reusable `.randblocks.json` projects with relative target paths; they can be loaded in another compatible decomp tree. Direct game-code editing uses source spans rather than converting or regenerating the entire function as a hook program.
 
-```powershell
-dotnet run --project .\Tests\SourceBlocks\SourceBlocks.csproj -c Release
-dotnet run --project .\Tests\SourceBlocks\SourceBlocks.csproj -c Release -- '\\wsl.localhost\Ubuntu-20.04\root\sm64'
-```
-
-### Project inspection tools
+### Project Inspection Tools
 
 Open these tools from the Tools Dashboard. Objectives and object search are also available in the Level Editor; the warp map is available in the Warp Editor; sound banks are available in the Music and Sound Editors. Collision diagnostics appear in the mesh editor Diagnostics tab. When the mesh editor is embedded in the Level Editor, selecting a valid diagnostic frames and highlights its triangle in the viewport.
 
 Objective edits preserve the other behavior-parameter bytes and source expressions. Structured star fields require a recognized stock reward path and numeric parameters; custom or unverified behavior requirements remain source references. Star indices are zero-based (0 through 6). Shared source scripts can place the same object in several areas; the details panel identifies these shared placements. Close level editors using the same source before saving objective changes so pending object edits remain protected.
 
-The warp graph describes source connections rather than gameplay reachability. Select a connection to inspect it, use the existing warp editor to change it, and refresh after external edits. Middle-drag pans; ctrl-wheel and the zoom buttons change scale.
+The warp graph shows declared source connections. Select a connection to inspect it, use the existing Warp Editor to change it, and refresh after external edits. Drag with the middle mouse button to pan. Use Ctrl + mouse wheel or the zoom buttons to change scale.
 
 Collision analysis is read-only. Defaults are one square world unit for small triangles, 38 degrees for steep upward-facing surfaces, and five world units for visual differences. These are editable inspection thresholds. Boundary edges and invisible collision can be intentional. Findings are discarded after table changes. Save pending visual vertex edits before comparing against saved visual geometry.
 
@@ -68,14 +81,7 @@ Sound bank inspection is read-only and uses the existing regional conditional re
 
 Object search runs in the background and supports cancellation and refresh. Source versions are checked before navigation or objective saving; refresh stale results after editing source externally. Objects with unresolved coordinates open their source instead of framing a guessed location. Unavailable level geometry also falls back to the source viewer.
 
-Feature regression checks, including fixture windows and source-preserving objective saves:
-
-```powershell
-dotnet run --project .\Tests\ProjectFeatures\ProjectFeatures.csproj -c Release
-dotnet run --project .\Tests\ProjectFeatures\ProjectFeatures.csproj -c Release -- '\\wsl.localhost\Ubuntu-20.04\root\sm64'
-```
-
-### Editor Gallery
+## Editor Gallery
 
 The main window, Level Editor, Actor Editor, and Music Editor below are desktop captures of Randm64. The Actor Editor is shown before selecting an actor so its directory field stays empty. Directory paths are not included in these screenshots. The remaining images are earlier UI renders with demonstration data.
 
@@ -170,12 +176,14 @@ The initial bridge supports position, pitch, yaw, and roll edits for existing no
 
 If KernelN64 is not running, live editing shows a waiting status and retries automatically. Open the updated KernelN64 build, load the selected ROM, and enter the selected level and area. Use **Stop Live Editing** to cancel waiting.
 
-### Build saved edits for a Lua mod
+### Build Saved Edits for a Lua Mod
 
 Save your level, music, or Chaos Engine changes in the decomp repository. In
 **Build Options > Target Platform**, choose **Lua Folder (RAM)** and click
 **Build Lua Folder**. The Makefile rebuilds the US N64 ELF and packages the
 linked code, level data, and available compiled M64 sequences under `build/lua`.
+The target appears for compatible repositories with a US N64 build and a
+Makefile that defines `ELF` and `BUILD_DIR`.
 The build log shows the generated folder, which contains `entry.lua` and its
 compiled assets.
 
@@ -209,34 +217,13 @@ Macro objects use their original packed spawn record, preset, behavior, and para
 
 ## Project Builds and Recovery
 
-The build dialog detects supported targets and options from the selected repository. Compatible incremental builds retain existing output; configuration changes may require rebuilding. Build output includes command results and timing information.
+The build dialog detects N64 ROM, PC Port, and Lua Folder (RAM) support from the selected repository. Compatible incremental builds retain existing output. Configuration changes may require rebuilding. Build output includes command results and timing information.
 
 For Windows-hosted projects, Randm64 can offer to import a copy into WSL for faster builds. The original folder remains available, and the two copies do not synchronize automatically.
 
 Keep your decomp project under version control. Editors retain backups where supported, and Chaos runs record recovery information. Review failures before retrying or restoring files so later changes are preserved.
 
-## Settings and Local Files
-
-User configuration is stored under `Documents/Randm64/`:
-
-- `Settings`: Application settings and Chaos presets.
-- `Data/Plugins`: Local plugin assemblies.
-- `Data/Patchs`: Source patch files.
-- `Data/Custom Objects`: Behavior templates.
-
-## Troubleshooting
-
-- **Missing level textures:** Build the selected decomp project first and verify its extracted assets are available.
-- **A tool is unavailable:** Check that the selected level or repository contains the source files that tool requires.
-- **Live editing rejects the build:** Select the exact ROM loaded in KernelN64 and its matching map, then reconnect after rebuilding.
-- **A source edit does not appear in game:** Save the edit, rebuild, and load the new game output.
-
-Report reproducible problems through [GitHub Issues](https://github.com/denukernel/Randm64/issues). Include the tool, steps, repository variant, and relevant error text. Remove personal paths or other private data from logs before sharing them.
-
-## License
-
-See [LICENSE](LICENSE) for the MIT license and copyright notice. Third-party notices are retained under `ThirdParty/`.
-# Corruptor ROM build
+### Corruptor ROM Build
 
 In Build SM64 ROM, select **Also build a 24 MiB ROM for corruptors**. After
 the normal N64 build, Randm64 builds a separate ROM with literal MIO0 actor and
@@ -250,4 +237,28 @@ corrupted. These literal streams require more temporary memory while loading
 than the original compressed streams, so runtime compatibility can vary by
 build and emulator. If the ROM does not fit in 24 MiB or the build cannot be
 validated, the corruptor build fails and the normal ROM remains available.
+
+## Settings and Local Files
+
+Randm64 stores local files under `Documents/Randm64/`.
+
+| Folder | Contents |
+| --- | --- |
+| `Settings` | Application settings and Chaos presets |
+| `Data/Plugins` | Local plugin assemblies, which you can reload and run from the **Plugins** tab |
+| `Data/Patchs` | Source patch files |
+| `Data/Custom Objects` | Behavior templates |
+
+## Troubleshooting
+
+- **Missing level textures.** Build the selected decomp project and verify that its extracted assets are available.
+- **Unavailable tool.** Check that the selected level or repository contains the source files the tool requires.
+- **Live editing rejects the build.** Select the exact ROM loaded in KernelN64 and its matching map, then reconnect after rebuilding.
+- **Source edit does not appear in game.** Save the edit, rebuild, and load the new game output.
+
+Include the tool, steps, repository variant, and relevant error text when reporting a reproducible problem. Remove personal paths or other private data from logs before sharing them. [GitHub Issues](https://github.com/denukernel/Randm64/issues)
+
+## License
+
+Third-party notices are retained under `ThirdParty/`. The MIT license and copyright notice are in the [LICENSE file](LICENSE).
 

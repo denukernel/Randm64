@@ -231,6 +231,7 @@ namespace Sm64DecompLevelViewer
             if (OctaveDownButton != null) OctaveDownButton.IsEnabled = !_isNoteEditingDisabled;
             if (DoubleSpeedButton != null) DoubleSpeedButton.IsEnabled = !_isNoteEditingDisabled;
             if (HalfSpeedButton != null) HalfSpeedButton.IsEnabled = !_isNoteEditingDisabled;
+            MoreEffectsMenu.IsEnabled = !_isNoteEditingDisabled;
             
             _loopStartTick = _m64Service.LoopStartTick;
             RefreshPreviewBanks();
@@ -743,6 +744,66 @@ namespace Sm64DecompLevelViewer
             RenderNotes();
         }
 
+        private void NoteEffect_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isNoteEditingDisabled || _currentTrack == null || sender is not MenuItem item) return;
+
+            var notes = _selectedNotes.Count > 0 ? _selectedNotes.ToList() : _currentTrack.Notes;
+            if (notes.Count == 0) return;
+
+            switch (item.Name)
+            {
+                case nameof(QuantizeEffect):
+                    int snap = SnapTicks;
+                    ApplyNoteEffect(notes, n => n.StartTick, (n, tick) => n.StartTick = tick,
+                        n => (int)Math.Round((double)n.StartTick / snap, MidpointRounding.AwayFromZero) * snap);
+                    break;
+                case nameof(SwingEffect):
+                    int beat = (int)_ticksPerBeat;
+                    ApplyNoteEffect(notes, n => n.StartTick, (n, tick) => n.StartTick = tick,
+                        n => n.StartTick % beat == beat / 2 ? n.StartTick + beat / 6 : n.StartTick);
+                    break;
+                case nameof(StaccatoEffect):
+                    ApplyNoteEffect(notes, n => n.DurationTicks, (n, length) => n.DurationTicks = length,
+                        n => Math.Max(1, n.DurationTicks / 2));
+                    break;
+                case nameof(SetLengthEffect):
+                    int length = NewNoteTicks;
+                    ApplyNoteEffect(notes, n => n.DurationTicks, (n, ticks) => n.DurationTicks = ticks, _ => length);
+                    break;
+                case nameof(InvertPitchEffect):
+                    var melodic = notes.Where(n => n.Instrument != 127).ToList();
+                    if (melodic.Count == 0) break;
+                    int pitchSum = melodic.Min(n => n.Pitch) + melodic.Max(n => n.Pitch);
+                    ApplyNoteEffect(melodic, n => n.Pitch, (n, pitch) => n.Pitch = pitch,
+                        n => (byte)(pitchSum - n.Pitch));
+                    break;
+                case nameof(CrescendoEffect):
+                    var audible = notes.Where(n => n.Velocity > 0).ToList();
+                    if (audible.Count < 2) break;
+                    int firstTick = audible.Min(n => n.StartTick);
+                    int span = audible.Max(n => n.StartTick) - firstTick;
+                    if (span == 0) break;
+                    ApplyNoteEffect(audible, n => n.Velocity, (n, velocity) => n.Velocity = velocity,
+                        n => (byte)Math.Max(1, Math.Round(n.Velocity * (0.5 + 0.5 * (n.StartTick - firstTick) / span),
+                            MidpointRounding.AwayFromZero)));
+                    break;
+            }
+        }
+
+        private void ApplyNoteEffect<T>(List<M64Note> notes, Func<M64Note, T> read,
+            Action<M64Note, T> write, Func<M64Note, T> transform) where T : IEquatable<T>
+        {
+            var changes = notes.Select(note => (Note: note, Value: transform(note)))
+                .Where(change => !change.Value.Equals(read(change.Note))).ToList();
+            if (changes.Count == 0) return;
+
+            PushUndoState();
+            foreach (var change in changes)
+                write(change.Note, change.Value);
+            RenderNotes();
+        }
+
         private void PlayButton_Click(object sender, RoutedEventArgs e)
         {
             if (_isPlaying) return;
@@ -751,14 +812,7 @@ namespace Sm64DecompLevelViewer
             // Preview voices have independent identities and do not need N64 layer slots.
             // Enforce the four-layer encoding limit only when saving an M64.
 
-            // Resolve banks and decode samples before starting the playback clock.
-            if (UseSm64InstrumentsCheckBox?.IsChecked == true)
-                foreach (var track in _sequenceTracks)
-                    foreach (var key in track.Notes.Select(n => (n.Instrument, n.Pitch)).Distinct())
-                    {
-                        var instrument = _instrumentResolver.ResolveInstrument(_activeM64Path, key.Instrument, key.Pitch);
-                        if (instrument != null) SampleSynthPlayer.Preload(instrument.SamplePath);
-                    }
+            PreloadPreviewSamples(_sequenceTracks);
             ResetPreviewVoices();
             _isPlaying = true;
             _maxSongTick = M64PreviewSchedule.GetTransportEndTick(_sequenceTracks, _m64Service.SequenceEndTick, _m64Service.HasSequenceLoop);
@@ -769,6 +823,16 @@ namespace Sm64DecompLevelViewer
 
             TimelineCursor.Visibility = Visibility.Visible;
             _playbackTimer.Start();
+        }
+
+        private void PreloadPreviewSamples(List<M64Track> tracks)
+        {
+            if (UseSm64InstrumentsCheckBox.IsChecked != true) return;
+            foreach (var key in tracks.SelectMany(track => track.Notes).Select(n => (n.Instrument, n.Pitch)).Distinct())
+            {
+                var instrument = _instrumentResolver.ResolveInstrument(_activeM64Path, key.Instrument, key.Pitch);
+                if (instrument != null) SampleSynthPlayer.Preload(instrument.SamplePath);
+            }
         }
 
         private void PlayPauseButton_Click(object sender, RoutedEventArgs e)
@@ -805,6 +869,7 @@ namespace Sm64DecompLevelViewer
 
         private void StopPlayback()
         {
+            _effectPreview = null;
             StopAudition();
             _midiOwners.Clear();
             _isPlaying = false;
@@ -830,14 +895,20 @@ namespace Sm64DecompLevelViewer
 
         private void PlaybackTimer_Tick(object? sender, EventArgs e)
         {
-            if (!_isPlaying || _sequenceTracks == null || _isDraggingPlayhead) return;
+            if (_effectPreview == null && (!_isPlaying || _isDraggingPlayhead)) return;
 
             double dt = _playbackClock.Elapsed.TotalSeconds;
             _playbackClock.Restart();
             // Resume after UI stalls without fast-forwarding a whole phrase.
             dt = Math.Clamp(dt, 0, 0.05);
+            double advancedTick = _m64Service.TempoMap.Advance(_playheadTick, dt);
+            if (_effectPreview != null)
+            {
+                AdvanceEffectPreview(advancedTick);
+                return;
+            }
             _maxSongTick = M64PreviewSchedule.GetTransportEndTick(_sequenceTracks, _m64Service.SequenceEndTick, _m64Service.HasSequenceLoop);
-            double nextTick = Math.Min(_maxSongTick, _m64Service.TempoMap.Advance(_playheadTick, dt));
+            double nextTick = Math.Min(_maxSongTick, advancedTick);
 
             UpdatePreview(nextTick);
         }

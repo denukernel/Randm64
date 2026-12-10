@@ -99,7 +99,7 @@
                 </StackPanel>
 
                 <!-- Row 1, Col 1: Editing / Effects Controls -->
-                <StackPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,6,0,0">
+                <WrapPanel Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="2" VerticalAlignment="Center" Margin="0,6,0,0">
                     <TextBlock Text="Effects:" Foreground="#CCCCCC" VerticalAlignment="Center" Margin="0,0,5,0"/>
                     <Button x:Name="ReverseButton" Click="ReverseButton_Click" ToolTip="Reverse Selected Notes" Margin="1" Background="#4F4F4F" Foreground="White" BorderThickness="0" Padding="6,4" FontSize="11">⇅ Reverse</Button>
                     <Button x:Name="TransposeUpButton" Click="TransposeUpButton_Click" ToolTip="Transpose +1 Semitone" Margin="1" Background="#4F4F4F" Foreground="White" BorderThickness="0" Padding="6,4" FontSize="11">▲ +1</Button>
@@ -108,7 +108,42 @@
                     <Button x:Name="OctaveDownButton" Click="OctaveDownButton_Click" ToolTip="Octave Down (-12)" Margin="1" Background="#4F4F4F" Foreground="White" BorderThickness="0" Padding="6,4" FontSize="11">▼▼ -12</Button>
                     <Button x:Name="DoubleSpeedButton" Click="DoubleSpeedButton_Click" ToolTip="Double Speed" Margin="1" Background="#4F4F4F" Foreground="White" BorderThickness="0" Padding="6,4" FontSize="11">⏩ 2x</Button>
                     <Button x:Name="HalfSpeedButton" Click="HalfSpeedButton_Click" ToolTip="Half Speed" Margin="1" Background="#4F4F4F" Foreground="White" BorderThickness="0" Padding="6,4" FontSize="11">⏪ 0.5x</Button>
-                </StackPanel>
+                    <Menu x:Name="MoreEffectsMenu" Margin="4,1,1,1" VerticalAlignment="Center"
+                          ToolTip="Apply an effect to the selected notes, or to the active channel if nothing is selected.">
+                        <MenuItem Header="More effects" Padding="8,4">
+                            <MenuItem x:Name="QuantizeEffect" Header="Quantize to snap grid" Click="NoteEffect_Click"
+                                      ToolTip="Move each note start to the nearest line on the current snap grid."/>
+                            <MenuItem x:Name="SwingEffect" Header="Swing eighth notes" Click="NoteEffect_Click"
+                                      ToolTip="Delay each straight eighth-note offbeat by one sixth of a beat."/>
+                            <MenuItem x:Name="StaccatoEffect" Header="Staccato" Click="NoteEffect_Click"
+                                      ToolTip="Halve each note length, with a minimum of one tick."/>
+                            <MenuItem x:Name="SetLengthEffect" Header="Set note length" Click="NoteEffect_Click"
+                                      ToolTip="Apply the current New note length to existing notes."/>
+                            <MenuItem x:Name="InvertPitchEffect" Header="Invert pitches" Click="NoteEffect_Click"
+                                      ToolTip="Mirror pitches within their current range, skipping percussion."/>
+                            <MenuItem x:Name="CrescendoEffect" Header="Crescendo" Click="NoteEffect_Click"
+                                      ToolTip="Scale note velocities from 50% to 100% across their start times."/>
+                            <Separator/>
+                            <MenuItem x:Name="LegatoEffect" Header="Legato" Click="AdditionalNoteEffect_Click"
+                                      ToolTip="Extend notes that end before the next start on the same layer."/>
+                            <MenuItem x:Name="ArpeggiateEffect" Header="Arpeggiate…" Click="AdditionalNoteEffect_Click"
+                                      ToolTip="Spread notes that start together across the snap grid."/>
+                            <MenuItem x:Name="RepeatEffect" Header="Note repeat…" Click="AdditionalNoteEffect_Click"
+                                      ToolTip="Split each note into evenly spaced hits."/>
+                            <MenuItem x:Name="OctaveDoubleEffect" Header="Octave double…" Click="AdditionalNoteEffect_Click"
+                                      ToolTip="Add a copy one octave above or below each melodic note."/>
+                            <MenuItem x:Name="EchoEffect" Header="Note echo…" Click="AdditionalNoteEffect_Click"
+                                      ToolTip="Add delayed note copies with progressively lower velocities."/>
+                            <MenuItem x:Name="AccentEffect" Header="Beat accent…" Click="AdditionalNoteEffect_Click"
+                                      ToolTip="Raise note velocity on chosen quarter-note beats."/>
+                            <MenuItem x:Name="RotatePitchesEffect" Header="Rotate pitches" Click="AdditionalNoteEffect_Click"
+                                      ToolTip="Move each melodic pitch to the next note and wrap the last pitch to the first."/>
+                            <Separator/>
+                            <MenuItem x:Name="RandomizerEffect" Header="Randomizer…" Click="AdditionalNoteEffect_Click"
+                                      ToolTip="Generate and preview seeded variations of pitch, timing, velocity, and length."/>
+                        </MenuItem>
+                    </Menu>
+                </WrapPanel>
             </Grid>
         </Border>
 
