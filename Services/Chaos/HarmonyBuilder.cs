@@ -6,15 +6,22 @@ namespace Sm64DecompLevelViewer.Services.Chaos;
 // Encode an additive edit through the same layer and channel planner as the editor.
 internal static class HarmonyBuilder
 {
-    internal static byte[] ApplyPartial(byte[] source, string region, double intensity, Random random, M64MutationSettings settings, int[] offsets, List<string> diagnostics)
+    // Each retry encodes and may decode the entire sequence.
+    private const int MaxPartialEncodeAttempts = 64;
+
+    internal static byte[] ApplyPartial(byte[] source, string region, double intensity, Random random, M64MutationSettings settings, int[] offsets, List<string> diagnostics, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         string identity = Path.Combine(region, "preview.m64");
         var parser = new M64SequenceParser();
         var tracks = parser.LoadM64(identity, source, strict: true);
         var candidates = new List<(M64Track Track, M64Note Note)>();
         foreach (var track in tracks.Where(t => settings.Channels.Contains(t.ChannelIndex)))
-            foreach (var note in track.Notes.ToArray())
+        {
+            int outsidePitchLimit = 0;
+            foreach (var note in track.Notes)
             {
+                token.ThrowIfCancellationRequested();
                 if (settings.ProtectPercussion && (track.Instrument == 127 || note.Instrument == 127)) continue;
                 foreach (int offset in offsets)
                 {
@@ -22,7 +29,7 @@ internal static class HarmonyBuilder
                     int pitch = note.Pitch + offset;
                     if (pitch < 0 || pitch > 127 || settings.MaxPitchDisplacement is < 3)
                     {
-                        diagnostics.Add($"harmony skipped: channel {track.ChannelIndex}, tick {note.StartTick}, pitch {note.Pitch}, offset {offset:+0;-0} (pitch limit)");
+                        outsidePitchLimit++;
                         continue;
                     }
                     var copy = note.Clone();
@@ -30,10 +37,14 @@ internal static class HarmonyBuilder
                     candidates.Add((track, copy));
                 }
             }
+            if (outsidePitchLimit > 0)
+                diagnostics.Add($"harmony skipped: channel {track.ChannelIndex}, {outsidePitchLimit} note(s) (pitch limit)");
+        }
+        var groups = candidates.GroupBy(c => c.Track).ToArray();
         if (parser.LoadWarnings.Count != 0 || tracks.Count == 0 || M64CommandScanner.Scan(source, region).Any(v => v.Kind == M64ValueKind.Pitch && (!v.Large || v.Shared)))
         {
-            foreach (var candidate in candidates)
-                diagnostics.Add($"harmony skipped: channel {candidate.Track.ChannelIndex}, tick {candidate.Note.StartTick}, pitch {candidate.Note.Pitch} (unsupported script)");
+            foreach (var group in groups)
+                diagnostics.Add($"harmony skipped: channel {group.Key.ChannelIndex}, {group.Count()} note(s) (unsupported script)");
             if (tracks.Count == 0 || parser.LoadWarnings.Count != 0)
                 diagnostics.Add("harmony skipped: sequence could not be parsed completely; note counts are unavailable");
             return source;
@@ -44,40 +55,57 @@ internal static class HarmonyBuilder
         {
             encoded = source;
             var result = parser.EncodeM64(tracks, out byte[]? bytes, allowInheritedLarge: true);
+            token.ThrowIfCancellationRequested();
             if (!result.Success || bytes == null) return false;
-            var check = new M64SequenceParser();
-            var decoded = check.LoadM64(identity, bytes, strict: true);
-            static string Key(M64Note n) => $"{n.StartTick}/{n.DurationTicks}/{n.Pitch}/{n.Velocity}/{n.Instrument}/{n.Gate}";
-            if (check.LoadWarnings.Count != 0 || !tracks.SelectMany(t => t.Notes).Select(Key).OrderBy(x => x, StringComparer.Ordinal)
-                .SequenceEqual(decoded.SelectMany(t => t.Notes).Select(Key).OrderBy(x => x, StringComparer.Ordinal))) return false;
+            if (!NotesRoundTrip(identity, bytes, tracks, token)) return false;
             encoded = bytes;
             return true;
         }
-        void AddGroup((M64Track Track, M64Note Note)[] items, int start, int count)
+        void AddGroup(M64Track track, M64Note[] notes, int start, int count, ref int attemptsLeft, ref int untriedNotes)
         {
-            var track = items[start].Track;
-            for (int i = start; i < start + count; i++) track.Notes.Add(items[i].Note);
+            token.ThrowIfCancellationRequested();
+            if (attemptsLeft == 0)
+            {
+                untriedNotes += count;
+                return;
+            }
+            attemptsLeft--;
+            int originalCount = track.Notes.Count;
+            track.Notes.AddRange(notes.AsSpan(start, count));
             if (TryEncode(out var all)) { output = all; return; }
-            for (int i = start; i < start + count; i++) track.Notes.Remove(items[i].Note);
+            track.Notes.RemoveRange(originalCount, count);
             if (count == 1)
             {
-                var item = items[start];
-                diagnostics.Add($"harmony skipped: channel {item.Track.ChannelIndex}, tick {item.Note.StartTick}, pitch {item.Note.Pitch} (no safe layer or encoding)");
+                var note = notes[start];
+                diagnostics.Add($"harmony skipped: channel {track.ChannelIndex}, tick {note.StartTick}, pitch {note.Pitch} (no safe layer or encoding)");
                 return;
             }
             int left = count / 2;
-            AddGroup(items, start, left);
-            AddGroup(items, start + left, count - left);
+            AddGroup(track, notes, start, left, ref attemptsLeft, ref untriedNotes);
+            AddGroup(track, notes, start + left, count - left, ref attemptsLeft, ref untriedNotes);
         }
-        foreach (var group in candidates.GroupBy(c => c.Track))
+        int remainingBudget = MaxPartialEncodeAttempts;
+        for (int i = 0; i < groups.Length; i++)
         {
-            var items = group.ToArray();
-            AddGroup(items, 0, items.Length);
+            var group = groups[i];
+            var notes = group.Select(c => c.Note).ToArray();
+            // Reserve retries for later channels so one difficult channel cannot use them all.
+            int budget = remainingBudget / (groups.Length - i);
+            int attemptsLeft = budget;
+            int untriedNotes = 0;
+            AddGroup(group.Key, notes, 0, notes.Length, ref attemptsLeft, ref untriedNotes);
+            remainingBudget -= budget - attemptsLeft;
+            if (untriedNotes > 0)
+                diagnostics.Add($"harmony skipped: channel {group.Key.ChannelIndex}, {untriedNotes} note(s) (partial encoding retry limit)");
         }
         return output;
     }
     internal static byte[] Apply(byte[] source, string region, double intensity, Random random, M64MutationSettings settings, int[] offsets)
+        => Apply(source, region, intensity, random, settings, offsets, CancellationToken.None);
+
+    internal static byte[] Apply(byte[] source, string region, double intensity, Random random, M64MutationSettings settings, int[] offsets, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (settings.MaxPitchDisplacement is < 3)
             throw new InvalidDataException("Minor third harmony needs a pitch displacement limit of at least 3 semitones.");
         var values = M64CommandScanner.Scan(source, region);
@@ -96,6 +124,7 @@ internal static class HarmonyBuilder
         {
             foreach (var note in track.Notes.ToArray())
             {
+                token.ThrowIfCancellationRequested();
                 if (settings.ProtectPercussion && (track.Instrument == 127 || note.Instrument == 127)) continue;
                 foreach (int offset in offsets)
                 {
@@ -112,18 +141,24 @@ internal static class HarmonyBuilder
         }
         if (added == 0) return source;
         var result = parser.EncodeM64(tracks, out byte[]? encoded, allowInheritedLarge: true);
+        token.ThrowIfCancellationRequested();
         if (!result.Success || encoded == null)
             throw new InvalidDataException("Cannot safely add harmony: " + result.Error);
 
-        // Refuse an output if the editor parser cannot recover every original
-        // and added note. Overflow channels may legitimately change ownership.
-        var check = new M64SequenceParser();
-        var decoded = check.LoadM64(identity, encoded, strict: true);
-        static string Key(M64Note n) => $"{n.StartTick}/{n.DurationTicks}/{n.Pitch}/{n.Velocity}/{n.Instrument}/{n.Gate}";
-        var expected = tracks.SelectMany(t => t.Notes).Select(Key).OrderBy(x => x, StringComparer.Ordinal);
-        var actual = decoded.SelectMany(t => t.Notes).Select(Key).OrderBy(x => x, StringComparer.Ordinal);
-        if (check.LoadWarnings.Count != 0 || !expected.SequenceEqual(actual))
+        if (!NotesRoundTrip(identity, encoded, tracks, token))
             throw new InvalidDataException("Cannot safely add harmony: encoded notes did not round-trip correctly.");
         return encoded;
+    }
+
+    // Overflow channels may legitimately change note ownership.
+    private static bool NotesRoundTrip(string identity, byte[] encoded, List<M64Track> tracks, CancellationToken token)
+    {
+        var check = new M64SequenceParser();
+        var decoded = check.LoadM64(identity, encoded, strict: true);
+        token.ThrowIfCancellationRequested();
+        static (int, int, byte, byte, byte, byte) Key(M64Note n) =>
+            (n.StartTick, n.DurationTicks, n.Pitch, n.Velocity, n.Instrument, n.Gate);
+        return check.LoadWarnings.Count == 0 && tracks.SelectMany(t => t.Notes).Select(Key).Order()
+            .SequenceEqual(decoded.SelectMany(t => t.Notes).Select(Key).Order());
     }
 }

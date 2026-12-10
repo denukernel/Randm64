@@ -22,10 +22,16 @@ internal static class ChaosControls
         header.Children.Add(search);
     }
 
-    internal static Window Busy(Window owner, CancellationTokenSource cancellation)
+    internal static Window Busy(Window owner, CancellationTokenSource cancellation, TextBlock? status = null)
     {
         var panel = new StackPanel { Margin = new Thickness(16) };
         panel.Children.Add(new TextBlock { Text = "Preparing or applying chaos; cancellation rolls back this entry", TextWrapping = TextWrapping.Wrap });
+        if (status != null)
+        {
+            status.TextTrimming = TextTrimming.CharacterEllipsis;
+            status.Margin = new Thickness(0, 6, 0, 0);
+            panel.Children.Add(status);
+        }
         var cancel = new Button { Content = "Cancel run", Margin = new Thickness(0, 12, 0, 0) };
         var window = NewWindow(owner, "Chaos run", panel, 430, 150);
         cancel.Click += (_, _) => { cancellation.Cancel(); cancel.IsEnabled = false; cancel.Content = "Cancelling..."; };

@@ -13,8 +13,9 @@ internal sealed class M64Corruptor
     internal M64Corruptor(Random random, Func<byte[], string, double, Random, M64MutationSettings, int[], byte[]>? harmony = null)
     { _random = random; _harmony = harmony; }
 
-    internal byte[] Mutate(byte[] source, string region, IEnumerable<int> selectedModes, double intensity, bool alienate = false, M64MutationSettings? settings = null, List<string>? diagnostics = null)
+    internal byte[] Mutate(byte[] source, string region, IEnumerable<int> selectedModes, double intensity, bool alienate = false, M64MutationSettings? settings = null, List<string>? diagnostics = null, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         if (!double.IsFinite(intensity) || intensity < 0 || intensity > 100)
             throw new ArgumentOutOfRangeException(nameof(intensity));
         var modes = selectedModes.Distinct().ToArray();
@@ -61,7 +62,7 @@ internal sealed class M64Corruptor
                 switch (value.Kind)
                 {
                     case M64ValueKind.Pitch:
-                        if (pitches.Contains(value)) Pitch(value, _random.Next(64));
+                        if (AppliesTo(0, value)) Pitch(value, _random.Next(64));
                         break;
                     case M64ValueKind.Instrument: SwapInstrument(value); break;
                     case M64ValueKind.Tempo: Set(value, _random.Next(48, 241)); break;
@@ -77,6 +78,7 @@ internal sealed class M64Corruptor
             // Stable mode ordering makes a seed reproducible; final melody replacements run last.
             foreach (int mode in modes.OrderBy(m => m is 26 or 29 ? m + 30 : m))
             {
+                token.ThrowIfCancellationRequested();
                 switch (mode)
                 {
                     case 0:
@@ -235,15 +237,20 @@ internal sealed class M64Corruptor
         if (!alienate && modes.Any(m => m is 38 or 39))
         {
             int[] offsets = modes.Where(m => m is 38 or 39).Order().Select(m => m == 38 ? 3 : -3).ToArray();
-            try { data = _harmony!(data, region, intensity, _random, settings, offsets); }
-            catch (InvalidDataException ex) when (diagnostics != null && _harmony == HarmonyBuilder.Apply)
+            if (_harmony == HarmonyBuilder.Apply)
             {
-                diagnostics.Add("full harmony unavailable: " + ex.Message);
-                try { data = HarmonyBuilder.ApplyPartial(data, region, intensity, _random, settings, offsets, diagnostics); }
-                catch (InvalidDataException partialError)
-                { diagnostics.Add("harmony skipped: " + partialError.Message + "; note counts are unavailable"); }
+                try { data = HarmonyBuilder.Apply(data, region, intensity, _random, settings, offsets, token); }
+                catch (InvalidDataException ex) when (diagnostics != null)
+                {
+                    diagnostics.Add("full harmony unavailable: " + ex.Message);
+                    try { data = HarmonyBuilder.ApplyPartial(data, region, intensity, _random, settings, offsets, diagnostics, token); }
+                    catch (InvalidDataException partialError)
+                    { diagnostics.Add("harmony skipped: " + partialError.Message + "; note counts are unavailable"); }
+                }
             }
+            else data = _harmony!(data, region, intensity, _random, settings, offsets);
         }
+        token.ThrowIfCancellationRequested();
         return data;
 
         void SwapInstrument(M64Value value)
@@ -273,8 +280,9 @@ internal sealed class M64Corruptor
         _ => false
     };
 
-    internal void CorruptFile(string path, IEnumerable<int> modes, double intensity, bool alienate, bool accumulate, M64MutationSettings? settings = null, List<string>? diagnostics = null)
+    internal void CorruptFile(string path, IEnumerable<int> modes, double intensity, bool alienate, bool accumulate, M64MutationSettings? settings = null, List<string>? diagnostics = null, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         byte[] current = File.ReadAllBytes(path);
         string backup = path + ".bak";
         byte[] source = !accumulate && File.Exists(backup) ? File.ReadAllBytes(backup) : current;
@@ -282,7 +290,7 @@ internal sealed class M64Corruptor
         Audio.M64Integrity.RequireNonZero(File.Exists(backup) && !accumulate ? backup : path, source);
         string region = Path.GetFileName(Path.GetDirectoryName(path))!.ToLowerInvariant();
         var fileDiagnostics = diagnostics == null ? null : new List<string>();
-        byte[] output = Mutate(source, region, modes, intensity, alienate, settings, fileDiagnostics);
+        byte[] output = Mutate(source, region, modes, intensity, alienate, settings, fileDiagnostics, token);
         if (fileDiagnostics != null)
             diagnostics!.AddRange(fileDiagnostics.Select(message => $"{Path.GetFileName(path)}: {message}"));
         Audio.M64Integrity.RequireNonZero(path, output);

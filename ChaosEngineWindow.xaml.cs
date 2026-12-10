@@ -286,12 +286,13 @@ namespace Sm64DecompLevelViewer
             };
             using var cancellation = new CancellationTokenSource();
             _runCancellation = cancellation;
-            var busy = ChaosControls.Busy(this, cancellation);
+            var busyStatus = new TextBlock { Text = "Preparing changes..." };
+            var busy = ChaosControls.Busy(this, cancellation, busyStatus);
             try
             {
                 using var prepared = await _engine.PrepareAsync(options, new Progress<ChaosProgress>(p =>
                 {
-                    if (p.Status != null) StatusTextBlock.Text = p.Status;
+                    if (p.Status != null) StatusTextBlock.Text = busyStatus.Text = p.Status;
                     if (p.Percent.HasValue) CorruptionProgressBar.Value = p.Percent.Value;
                 }), cancellation.Token);
                 busy.Hide();
@@ -301,6 +302,7 @@ namespace Sm64DecompLevelViewer
                     prepared.Plan.CancelPreview(); SaveRunReport(prepared.Plan);
                     throw new OperationCanceledException();
                 }
+                busyStatus.Text = "Applying prepared changes...";
                 busy.Show();
                 var result = await _engine.CommitAsync(prepared, cancellation.Token);
                 SaveRunReport(prepared.Plan);
