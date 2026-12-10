@@ -40,41 +40,78 @@ def changed_ranges(base, rebuilt):
         yield start, len(base) - start
 
 
-def write_rom_mixin(base_path, rebuilt_path, staged):
-    base = read_cartridge(base_path)
-    rebuilt = read_cartridge(rebuilt_path)
-    if len(rebuilt) < len(base):
-        raise ValueError("KernelN64 cannot shrink a cartridge. Build with padding to at least the base ROM size.")
+def asset_name(index):
+    return f"rom-{index:03d}.bin"
 
+
+def portable_script(base, rebuilt):
+    spans = [(offset, min(TRANSFER_LIMIT, len(rebuilt) - offset))
+             for offset in range(4, len(rebuilt), TRANSFER_LIMIT)]
+    cart_id = ", ".join(str(byte) for byte in base[0x3b:0x3f])
+    lines = [
+        "mixin.onrom(function(rom)",
+        f'    assert(rom.read(0x3b, 4) == string.char({cart_id}), "Open a compatible SM64 US cartridge.")',
+        "    local size = rom.size()",
+        '    assert(size >= 0x1000 and size % 4 == 0, "Expected a word-aligned cartridge.")',
+        "    local offset = 4",
+        "    for _, path in ipairs({",
+    ]
+    lines.extend(f'        "{asset_name(index)}",' for index in range(len(spans)))
+    lines.extend((
+        "    }) do",
+        "        local data = mod.read_bin(path)",
+        "        local count = math.min(#data, math.max(0, size - offset))",
+        "        if count > 0 then rom.write(offset, data:sub(1, count)) end",
+        "        if count < #data then",
+        '            assert(rom.append(data:sub(count + 1), 4) == offset + count, "Unexpected cartridge offset.")',
+        "            size = offset + #data",
+        "        end",
+        "        offset = offset + #data",
+        "    end",
+        "end)",
+    ))
+    return lines, spans
+
+
+def delta_script(base, rebuilt):
     base_hash = hashlib.sha256(base).hexdigest()
-    rebuilt_hash = hashlib.sha256(rebuilt).hexdigest()
-    writes = list(changed_ranges(base, rebuilt))
+    writes = list(changed_ranges(base[:len(rebuilt)], rebuilt))
     appends = [(offset, min(TRANSFER_LIMIT, len(rebuilt) - offset))
                for offset in range(len(base), len(rebuilt), TRANSFER_LIMIT)]
     changes = writes + appends
-    total = sum(size for _, size in changes)
-    if total > PACKAGE_LIMIT:
-        raise ValueError("The rebuilt ROM delta exceeds KernelN64's 16 MiB transfer limit.")
-
     lines = [
-        "-- @mixin",
-        f"-- Randm64 rebuilt cartridge SHA-256: {rebuilt_hash}",
         "mixin.onrom(function(rom)",
-        f'    assert(rom.basehash() == "{base_hash}", "Open the exact base ROM used by Randm64.")',
+        f'    assert(rom.basehash() == "{base_hash}", "This large build requires its exact reference ROM.")',
         f'    assert(rom.size() == {len(base)}, "Run the Randm64 mixin on the original cartridge.")',
     ]
     for index, (offset, _) in enumerate(changes):
-        name = f"rom-{index:03d}.bin"
+        name = asset_name(index)
         if offset < len(base):
             lines.append(f'    rom.write({offset}, mod.read_bin("{name}"))')
         else:
             lines.append(f'    assert(rom.append(mod.read_bin("{name}"), 4) == {offset}, "Unexpected cartridge offset.")')
-    lines.extend(("end)", ""))
-    script = "\n".join(lines).encode("ascii")
+    lines.append("end)")
+    return lines, changes
+
+
+def write_rom_mixin(base_path, rebuilt_path, staged):
+    base = read_cartridge(base_path)
+    rebuilt = read_cartridge(rebuilt_path)
+    rebuilt_hash = hashlib.sha256(rebuilt).hexdigest()
+    header = ["-- @mixin", f"-- Randm64 rebuilt cartridge SHA-256: {rebuilt_hash}"]
+    portable = True
+    lines, changes = portable_script(base, rebuilt)
+    script = "\n".join(header + lines + [""]).encode("ascii")
+    total = len(rebuilt) - 4
+    if total + len(script) > PACKAGE_LIMIT:
+        portable = False
+        lines, changes = delta_script(base, rebuilt)
+        script = "\n".join(header + lines + [""]).encode("ascii")
+        total = sum(size for _, size in changes)
     if total + len(script) > PACKAGE_LIMIT:
         raise ValueError("The ROM mixin and its delta exceed KernelN64's 16 MiB mod folder limit.")
 
     for index, (offset, size) in enumerate(changes):
-        (staged / f"rom-{index:03d}.bin").write_bytes(rebuilt[offset:offset + size])
+        (staged / asset_name(index)).write_bytes(rebuilt[offset:offset + size])
     (staged / "mixin.lua").write_bytes(script)
-    return rebuilt_hash, total
+    return rebuilt_hash, total, portable

@@ -47,6 +47,8 @@ Randm64 edits source projects. It does not import compiled ROM hacks as editable
 
 ### Chaos Engine Presets and Previews
 
+Some Randm64 Chaos Engine effects are outdated. Some Fast3D graphics and M64 music effects moved to **Tools > Kernel Time Corruptor** in KernelN64. Select **ROM mode** with the supported 24 MiB SM64 US extended ROM. [Kernel Time Corruptor guide](https://github.com/denukernel/KernelN64/blob/main/docs/Time-corruptor.md)
+
 Queue saved presets in the order you want to run them. Save or load the queue as a `.ceq` file. Enable **Accumulate Corruptions** to layer the presets, or clear it to restore clean backups before each preset. In **Configure M64 Corruption Modes...**, choose a preview sequence and use **Sequencer** to compare original and corrupted notes before applying the effects. The [Chaos Engine audio distortion guide](docs/audio-distortions.md) lists the available effects and supported audio engines.
 
 ### Visual Source Editor
@@ -220,20 +222,22 @@ ROM to restore music that is already in the game's cache.
 Save your object, level, or M64 edits. In **Build Options > Target Platform**,
 choose **Lua Folder (ROM Mixin)** and click **Build ROM Mixin**. Randm64 uses
 the project Makefile to rebuild a checksummed US N64 cartridge in
-`build/randm64-lua-cache/`. It compares that cartridge with the selected
-base ROM and writes `mixin.lua` and its binary delta directly to `build/lua/`.
+`build/randm64-lua-cache/` and writes `mixin.lua` and its cartridge payload
+directly to `build/lua/`.
 The rebuilt layout includes the data written by the normal game build, such
 as object spawns, level scripts, warp connections, collision, and music.
 
-Open the exact base ROM used by Randm64 in KernelN64. Add `build/lua/` as a mod
-folder, select `mixin.lua`, and click **Run / Restart Selected**. Run this
-entry on its own to reproduce the rebuilt cartridge. KernelN64 cold boots the
-staged image. **Stop Selected** restores the original cartridge. Add the
-folder again after rebuilding to load the new files.
+Open a vanilla or extended SM64 US ROM in KernelN64. Add `build/lua/` as a mod
+folder, select `mixin.lua`, and click **Run / Restart Selected**. For a rebuilt
+cartridge that fits in KernelN64's 16 MiB mod limit, the same mixin works on
+both layouts by checking the cartridge ID and writing the rebuilt game data.
+Any bytes beyond the rebuilt size stay in the extended cartridge. Use the
+rebuilt linker map under `build/randm64-lua-cache/` when debugging the mixin.
 
-The target supports word-aligned big-endian US N64 builds up to 64 MiB whose
-ROM delta fits within KernelN64's 16 MiB mod limit. The rebuilt image must be
-at least as large as the base ROM.
+KernelN64 cold boots the staged image. **Stop Selected** restores the original
+cartridge. Add the folder again after rebuilding to load the new files. For
+larger rebuilt images up to 64 MiB, Randm64 can package a delta if it fits the
+16 MiB limit. A delta for a larger image requires its exact reference ROM.
 
 #### Include an Authored KernelN64 ROM Mixin
 

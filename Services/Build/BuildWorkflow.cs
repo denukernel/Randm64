@@ -55,7 +55,7 @@ internal sealed class BuildWorkflow
             string title = romMixin ? "BUILDING ROM MIXIN" : luaBuild ? "BUILDING LUA MOD" : "BUILDING " + profile.Name;
             _report(new BuildProgress(Title: title, Status: "Preparing build..."));
             ReportLog($"> Repository: {profile.Name}\n> Output: {artifact}\n");
-            if (romMixin) ReportLog("> Rebuilding the cartridge in the Lua cache to generate the ROM delta.\n");
+            if (romMixin) ReportLog("> Rebuilding the cartridge in the Lua cache to generate the mixin payload.\n");
             else if (luaBuild) ReportLog("> Linking the SM64 US N64 ELF for the Lua mod.\n");
 
             if (pc) await new PcPortPatcher(_projectRoot, ReportLog).PatchPcPortFilesAsync();
@@ -123,7 +123,7 @@ internal sealed class BuildWorkflow
                 ReportLog($"> Lua mod folder: {mod}\n");
                 if (romMixin)
                 {
-                    ReportLog("> Open the exact base ROM in KernelN64, add this mod folder, and select mixin.lua.\n"
+                    ReportLog("> Open a compatible SM64 US ROM in KernelN64, add this mod folder, and select mixin.lua.\n"
                         + "> Run / Restart Selected stages the cartridge and cold boots the rebuilt game.\n");
                 }
                 else

@@ -403,10 +403,11 @@ def stage(folder, entry, elf, output_root, sequences=None, reference=None, rom=N
                 sections, compiled_sequences = add_build(elf, staged, sequences, reference)
                 stage_runtime(Path("lua"), staged, sections, compiled_sequences)
             else:
-                digest, size = write_rom_mixin(reference, rom, staged)
+                digest, size, portable = write_rom_mixin(reference, rom, staged)
             publish_package(staged, output_root)
             if rom is not None:
-                print(f"ROM mixin: {size} delta payload bytes. Rebuilt cartridge SHA-256: {digest}")
+                mode = "vanilla and extended" if portable else "exact reference cartridge"
+                print(f"ROM mixin: {size} payload bytes ({mode}). Rebuilt cartridge SHA-256: {digest}")
         finally:
             if staged.exists():
                 shutil.rmtree(staged)
