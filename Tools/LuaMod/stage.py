@@ -12,6 +12,8 @@ import uuid
 from io import BytesIO
 from pathlib import Path
 
+from rom_mixin import write_rom_mixin
+
 
 MAX_ENTRIES = 4096
 MAX_SOURCE = 262144
@@ -240,16 +242,29 @@ def stage_runtime(source, staged, sections, sequences):
         if not isinstance(options, dict) or options.keys() - {"includes", "patches"}:
             raise ValueError("ram-mod.json must contain an includes array, a patches array, or both.")
     else:
-        options = {"includes": ["entry.lua"]} if (source / "entry.lua").is_file() else {}
+        entry = next((name for name in ("entry.lua", "actor.lua") if (source / name).is_file()), None)
+        options = {"includes": [entry]} if entry else {}
     includes = options.get("includes", [])
     patches = options.get("patches", [])
     if not isinstance(includes, list) or not isinstance(patches, list):
         raise ValueError("ram-mod.json includes and patches must be arrays.")
 
+    mixin_source = source / "mixin.lua"
+    has_mixin = False
+    if not mixin_source.is_symlink() and mixin_source.is_file():
+        with mixin_source.open("rb") as script:
+            has_mixin = script.readline(32).rstrip(b"\r\n") == b"-- @mixin"
+
     lines = ["local includes = {"]
-    if includes:
+    if includes or has_mixin:
         target = staged / "randm64_includes"
         snapshot(source.resolve(strict=True), target)
+        if has_mixin:
+            if "mixin.lua" in includes:
+                raise ValueError("Select mixin.lua separately in KernelN64. Remove it from the RAM includes.")
+            (target / "mixin.lua").rename(staged / "mixin.lua")
+            if not any(target.iterdir()):
+                target.rmdir()
         seen = set()
         for name in includes:
             if (not isinstance(name, str) or ":" in name or "\\" in name or
@@ -316,7 +331,6 @@ def stage_runtime(source, staged, sections, sequences):
     # KernelN64 preselects actor.lua in its mod-folder chooser.
     launcher = 'return mod.require("entry.lua")\n'
     (staged / "actor.lua").write_text(launcher, encoding="utf-8")
-    (staged / "main.lua").write_text(launcher, encoding="utf-8")
     files = list(staged.rglob("*"))
     if len(files) + 1 > MAX_ENTRIES or sum(path.stat().st_size for path in files if path.is_file()) > MAX_TOTAL:
         raise ValueError("The finished Lua bundle exceeds KernelN64's folder limits.")
@@ -362,28 +376,58 @@ return build
 """
 
 
-def stage(folder, entry, elf, output_root, sequences=None, reference=None):
+def publish_package(staged, destination):
+    if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
+        raise ValueError("The Lua package destination must be a regular directory.")
+    previous = None
+    if destination.exists():
+        previous = destination.with_name(f".{destination.name}-previous-{uuid.uuid4().hex[:12]}")
+        os.rename(destination, previous)
+    try:
+        os.rename(staged, destination)
+    except OSError:
+        if previous is not None and not destination.exists():
+            os.rename(previous, destination)
+        raise
+    if previous is not None:
+        print(f"Previous Lua output preserved at: {previous.as_posix()}")
+
+
+def stage(folder, entry, elf, output_root, sequences=None, reference=None, rom=None):
     source = folder.resolve(strict=True) if folder is not None else None
-    if source is not None:
-        entry_path = Path(entry)
-        if entry_path.is_absolute() or ".." in entry_path.parts or entry_path.suffix.lower() != ".lua":
-            raise ValueError("The Lua entry must be a script inside the mod folder.")
-        output_path = output_root.resolve()
-        if source == output_path or source in output_path.parents:
-            raise ValueError("Choose a Lua folder that does not contain the repository's build/lua directory.")
+    if source is None:
+        output_root.parent.mkdir(parents=True, exist_ok=True)
+        staged = Path(tempfile.mkdtemp(prefix=".lua-staging-", dir=output_root.parent))
+        try:
+            if rom is None:
+                sections, compiled_sequences = add_build(elf, staged, sequences, reference)
+                stage_runtime(Path("lua"), staged, sections, compiled_sequences)
+            else:
+                digest, size = write_rom_mixin(reference, rom, staged)
+            publish_package(staged, output_root)
+            if rom is not None:
+                print(f"ROM mixin: {size} delta payload bytes. Rebuilt cartridge SHA-256: {digest}")
+        finally:
+            if staged.exists():
+                shutil.rmtree(staged)
+        return output_root
+
+    entry_path = Path(entry)
+    if entry_path.is_absolute() or ".." in entry_path.parts or entry_path.suffix.lower() != ".lua":
+        raise ValueError("The Lua entry must be a script inside the mod folder.")
+    output_path = output_root.resolve()
+    if source == output_path or source in output_path.parents:
+        raise ValueError("Choose a Lua folder that does not contain the repository's build/lua directory.")
     output_root.mkdir(parents=True, exist_ok=True)
-    label = re.sub(r"[^A-Za-z0-9_-]", "-", source.name if source is not None else elf.stem)[:40].strip("-") or "mod"
+    label = re.sub(r"[^A-Za-z0-9_-]", "-", source.name)[:40].strip("-") or "mod"
     destination = output_root / f"{label}-{uuid.uuid4().hex[:12]}"
     staged = Path(tempfile.mkdtemp(prefix=".staging-", dir=output_root))
     try:
-        if source is not None:
-            snapshot(source, staged)
-            if not (staged / entry_path).is_file():
-                raise ValueError("The selected Lua entry script is missing from the mod folder.")
+        snapshot(source, staged)
+        if not (staged / entry_path).is_file():
+            raise ValueError("The selected Lua entry script is missing from the mod folder.")
         if elf is not None:
-            sections, compiled_sequences = add_build(elf, staged, sequences, reference)
-            if source is None:
-                stage_runtime(Path("lua"), staged, sections, compiled_sequences)
+            add_build(elf, staged, sequences, reference)
         os.rename(staged, destination)
     finally:
         if staged.exists():
@@ -395,15 +439,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path, nargs="?")
     parser.add_argument("entry", nargs="?")
-    parser.add_argument("--elf", type=Path)
+    image = parser.add_mutually_exclusive_group()
+    image.add_argument("--elf", type=Path)
+    image.add_argument("--rom", type=Path)
     parser.add_argument("--sequences", type=Path)
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--output", type=Path, default=Path("build/lua"))
     args = parser.parse_args()
-    if (args.folder is None) != (args.entry is None) or args.folder is None and args.elf is None:
-        parser.error("Provide a linked ELF, or both the legacy Lua folder and entry script.")
+    if args.rom is not None:
+        if args.reference is None or args.folder is not None or args.entry is not None or args.sequences is not None:
+            parser.error("--rom requires --reference and a compiled cartridge.")
+    elif (args.folder is None) != (args.entry is None) or args.folder is None and args.elf is None:
+        parser.error("Provide a linked ELF, a rebuilt ROM and its reference, or both the legacy Lua folder and entry script.")
     try:
-        destination = stage(args.folder, args.entry, args.elf, args.output, args.sequences, args.reference)
+        destination = stage(args.folder, args.entry, args.elf, args.output, args.sequences, args.reference, args.rom)
     except (OSError, ValueError) as error:
         parser.exit(1, f"Lua mod: {error}\n")
     print(f"Randm64 Lua folder: {destination.as_posix()}")

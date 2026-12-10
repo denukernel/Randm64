@@ -180,22 +180,26 @@ If KernelN64 is not running, live editing shows a waiting status and retries aut
 
 Save your level, music, or Chaos Engine changes in the decomp repository. In
 **Build Options > Target Platform**, choose **Lua Folder (RAM)** and click
-**Build Lua Folder**. The Makefile rebuilds the US N64 ELF and packages the
-linked code, level data, and available compiled M64 sequences under `build/lua`.
-The target appears for compatible repositories with a US N64 build and a
-Makefile that defines `ELF` and `BUILD_DIR`.
-The build log shows the generated folder, which contains `entry.lua` and its
-compiled assets.
+**Build Lua Folder**. The target links the US N64 ELF in
+`build/randm64-lua-cache/` and writes the mod directly to `build/lua/`. The
+mod root contains `actor.lua`, `entry.lua`, and their Lua and binary
+dependencies. The target requires a US N64 Makefile that defines `ELF` and
+`BUILD_DIR`, plus the base ROM for asset extraction. If `build/lua/` already
+exists, the build log shows where its previous contents were preserved.
 
-Open vanilla SM64 US or a compatible extended US ROM in KernelN64. Use
-**Tools > Lua Scripting > Add Mod Folder** and select the generated `entry.lua`.
-KernelN64 preselects `actor.lua`, which runs the same entry.
+Open vanilla SM64 US or a compatible extended US ROM in KernelN64. In
+**Tools > Lua Scripting > Add Mod Folder**, select the `build/lua/` folder.
+Accept the preselected `actor.lua` or choose `entry.lua`, then click
+**Run / Restart Selected**. Add the folder again after rebuilding so KernelN64
+loads the updated Lua modules and assets.
+[KernelN64 Lua scripting guide](https://github.com/denukernel/KernelN64/blob/main/docs/Lua-scripting.md#mod-folders-and-binary-assets)
 
 Place a runtime script at `lua/entry.lua` in the decomp repository to include it
-automatically. For multiple includes, create `lua/ram-mod.json` with an
-`includes` array of Lua paths relative to `lua/`. Those scripts run in the
-listed order. Their Lua and binary dependencies are available under
-`randm64_includes/` in the generated bundle.
+automatically. If that file is absent, Randm64 also checks for `lua/actor.lua`.
+For multiple includes, create `lua/ram-mod.json` with an `includes` array of Lua
+paths relative to `lua/`. Those scripts run in the listed order. Their Lua
+and binary dependencies are copied under `randm64_includes/`. Use paths such
+as `randm64_includes/helpers.lua` when importing them from the mod root.
 
 The same manifest accepts a `patches` array. Each patch names a linked
 `section` or numeric M64 `sequence`, an optional byte `offset`, a guest
@@ -211,13 +215,48 @@ identified. Re-enter the area or otherwise restart the song after running the
 entry. A replacement must fit the game's temporary sequence pool. Restart the
 ROM to restore music that is already in the game's cache.
 
+#### Generate a KernelN64 ROM Mixin
+
+Save your object, level, or M64 edits. In **Build Options > Target Platform**,
+choose **Lua Folder (ROM Mixin)** and click **Build ROM Mixin**. Randm64 uses
+the project Makefile to rebuild a checksummed US N64 cartridge in
+`build/randm64-lua-cache/`. It compares that cartridge with the selected
+base ROM and writes `mixin.lua` and its binary delta directly to `build/lua/`.
+The rebuilt layout includes the data written by the normal game build, such
+as object spawns, level scripts, warp connections, collision, and music.
+
+Open the exact base ROM used by Randm64 in KernelN64. Add `build/lua/` as a mod
+folder, select `mixin.lua`, and click **Run / Restart Selected**. Run this
+entry on its own to reproduce the rebuilt cartridge. KernelN64 cold boots the
+staged image. **Stop Selected** restores the original cartridge. Add the
+folder again after rebuilding to load the new files.
+
+The target supports word-aligned big-endian US N64 builds up to 64 MiB whose
+ROM delta fits within KernelN64's 16 MiB mod limit. The rebuilt image must be
+at least as large as the base ROM.
+
+#### Include an Authored KernelN64 ROM Mixin
+
+Place an authored mixin at `lua/mixin.lua` with `-- @mixin` on the first line.
+**Lua Folder (RAM)** packages it as `build/lua/mixin.lua`. Choose that entry when adding the
+mod folder, then run it against the base ROM the mixin supports. Use
+`mixin.onrom` for cartridge changes and `mixin.onboot` for live scripting after
+boot. Use `randm64_includes/` for project helpers and assets.
+
+Adding an object, editing a level, or changing music in the editor prepares
+source and compiled assets. The authored mixin must connect new game content
+to the target cartridge layout, including any required game pointers,
+compression, and checksum updates. [KernelN64 ROM mixins](https://github.com/denukernel/KernelN64/blob/main/docs/Lua-scripting.md#rom-mixins)
+
+### Live Object Matching
+
 The bridge checks the running ROM hash, level, area, and original spawn record. Missing or ambiguous objects stop the session. Communication stays on the local machine through port `64640`, and memory writes run on the emulated CPU thread.
 
 Macro objects use their original packed spawn record, preset, behavior, and parameters for matching. Dialog IDs remain unchanged. Pitch and roll for macro and special objects, custom special layouts with unknown extra fields, Mario, new objects, and live geometry or collision editing are not supported. Unresolved macro parameter expressions are shown as unavailable instead of guessed. Special objects are matched by preset behavior, model, area, parent, parameters, and expected transform. Each successful update advances the expected transform only after acknowledgment. Ambiguous or externally moved objects are rejected; reload the area and reconnect to restore a source-based match. Behaviors can overwrite transforms during gameplay. Save source edits and rebuild for persistent changes. Offline bridge checks pass; gameplay validation is still outstanding.
 
 ## Project Builds and Recovery
 
-The build dialog detects N64 ROM, PC Port, and Lua Folder (RAM) support from the selected repository. Compatible incremental builds retain existing output. Configuration changes may require rebuilding. Build output includes command results and timing information.
+The build dialog detects N64 ROM, PC Port, and Lua folder support from the selected repository. Compatible incremental builds retain existing output. Configuration changes may require rebuilding. Build output includes command results and timing information.
 
 For Windows-hosted projects, Randm64 can offer to import a copy into WSL for faster builds. The original folder remains available, and the two copies do not synchronize automatically.
 

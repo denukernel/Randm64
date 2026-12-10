@@ -22,7 +22,9 @@ namespace Sm64DecompLevelViewer
         public bool IsRevertSource { get; private set; } = false;
         public AppSettings SelectedSettings { get; private set; }
         private const string LuaTarget = "Lua Folder (RAM)";
+        private const string MixinTarget = "Lua Folder (ROM Mixin)";
         private string _activeTarget = "N64";
+        private bool IsLuaTarget => _activeTarget is "Lua" or "Mixin";
 
         private readonly RepositoryBuildProfile _profile;
         private AppSettings _draft;
@@ -109,12 +111,20 @@ namespace Sm64DecompLevelViewer
             _targetChoices[_draft.BuildTargetPlatform] = Clone(_draft);
             var changes = _profile.Normalize(_draft);
             bool canBuildLua = LuaModBuild.IsSupported(_profile);
-            _activeTarget = _draft.BuildTargetPlatform == "PC" ? "PC" : _draft.BuildLuaFolder && canBuildLua ? "Lua" : "N64";
+            _activeTarget = _draft.BuildTargetPlatform == "PC" ? "PC" : canBuildLua && _draft.BuildLuaRomMixin
+                ? "Mixin" : canBuildLua && _draft.BuildLuaFolder ? "Lua" : "N64";
             var targets = new List<string>();
             if (_profile.SupportsN64) targets.Add("N64 ROM");
             if (_profile.SupportsPc) targets.Add("PC Port");
-            if (canBuildLua) targets.Add(LuaTarget);
-            Fill(PlatformComboBox, targets, _activeTarget switch { "PC" => "PC Port", "Lua" => LuaTarget, _ => "N64 ROM" });
+            if (canBuildLua)
+            {
+                targets.Add(LuaTarget);
+                targets.Add(MixinTarget);
+            }
+            Fill(PlatformComboBox, targets, _activeTarget switch
+            {
+                "PC" => "PC Port", "Lua" => LuaTarget, "Mixin" => MixinTarget, _ => "N64 ROM"
+            });
             SetComboBoxValue(EnvComboBox, _draft.BuildEnvironment == "MSYS2" ? "MSYS2 (Native Windows)" : "WSL (Ubuntu)");
             MsysPathTextBox.Text = _draft.MsysPath;
             JobsTextBox.Text = BuildCommandFactory.Jobs(_draft).ToString();
@@ -139,7 +149,7 @@ namespace Sm64DecompLevelViewer
             bool previous = _initializing;
             _initializing = true;
             bool pc = _draft.BuildTargetPlatform == "PC";
-            bool lua = _activeTarget == "Lua";
+            bool lua = IsLuaTarget;
             Fill(VersionComboBox, lua ? new[] { "us" } : _profile.Versions, lua ? "us" : _draft.BuildVersion);
             Fill(CompilerComboBox, pc ? new[] { "gcc" } : _profile.Compilers, _draft.BuildCompiler);
             Fill(GrucodeComboBox, pc && _profile.Has("GRUCODE") ? new[] { "f3dex2e" } : _profile.Microcodes, _draft.BuildGrucode);
@@ -154,7 +164,10 @@ namespace Sm64DecompLevelViewer
             EmulatorPathTextBox.IsEnabled = BrowseEmulatorButton.IsEnabled = !lua && !pc;
             AutoRunCheckBox.IsEnabled = !lua;
             AutoRunCheckBox.Content = pc ? "Auto-launch PC Port game after successful build" : "Auto-launch emulator after successful build";
-            BuildButton.Content = lua ? "Build Lua Folder" : "Build & Run";
+            BuildButton.Content = _activeTarget switch
+            {
+                "Lua" => "Build Lua Folder", "Mixin" => "Build ROM Mixin", _ => "Build & Run"
+            };
             UpdateVisibility();
             UpdateRomStatus();
             _initializing = previous;
@@ -297,11 +310,14 @@ namespace Sm64DecompLevelViewer
             if (_initializing) return;
             CaptureChoices();
             _targetChoices[_activeTarget] = Clone(_draft);
-            _activeTarget = GetComboBoxValue(PlatformComboBox) switch { "PC Port" => "PC", LuaTarget => "Lua", _ => "N64" };
+            _activeTarget = GetComboBoxValue(PlatformComboBox) switch
+            {
+                "PC Port" => "PC", LuaTarget => "Lua", MixinTarget => "Mixin", _ => "N64"
+            };
             string platform = _activeTarget == "PC" ? "PC" : "N64";
             _draft = Clone(_targetChoices.GetValueOrDefault(_activeTarget, _targetChoices.GetValueOrDefault(platform, _settings)));
             _draft.BuildTargetPlatform = platform;
-            if (_activeTarget == "Lua") _draft.BuildVersion = "us";
+            if (IsLuaTarget) _draft.BuildVersion = "us";
             var changes = _profile.Normalize(_draft);
             RenderChoices();
             ProfileNotice.Text = _profile.Name + (changes.Count > 0 ? ": " + string.Join("; ", changes) : "");
@@ -374,7 +390,7 @@ namespace Sm64DecompLevelViewer
 
         private async void Build_Click(object sender, RoutedEventArgs e)
         {
-            bool luaBuild = _activeTarget == "Lua";
+            bool luaBuild = IsLuaTarget;
             if (!int.TryParse(JobsTextBox.Text, out int jobs) || jobs <= 0)
             {
                 MessageBox.Show("Enter a positive job count.", "Invalid build options", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -403,7 +419,8 @@ namespace Sm64DecompLevelViewer
             _draft.EmulatorPath = EmulatorPathTextBox.Text.Trim();
             _draft.AutoRunEmulator = AutoRunCheckBox.IsChecked == true;
             _draft.GitRepositoryUrl = GitUrlTextBox.Text.Trim();
-            _draft.BuildLuaFolder = luaBuild;
+            _draft.BuildLuaFolder = _activeTarget == "Lua";
+            _draft.BuildLuaRomMixin = _activeTarget == "Mixin";
             if (!await EnsureBaseRomAsync()) return;
             _draft.BaseRomSources = new Dictionary<string, string>(_settings.BaseRomSources);
             _settingsService?.SaveSettings(_draft);

@@ -32,6 +32,7 @@
     <Content Include="ThirdParty\AssimpNet-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Tools\RomCorruptor\*.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Tools\LuaMod\stage.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="Tools\LuaMod\rom_mixin.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Tools\LuaMod\m64_runtime.lua" CopyToOutputDirectory="PreserveNewest" />
     <Compile Remove="Tests\**\*.cs" />
     <Compile Remove="output\**\*.cs" />

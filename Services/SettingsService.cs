@@ -19,6 +19,7 @@ namespace Sm64DecompLevelViewer.Services
         // Build options settings
         public string BuildTargetPlatform { get; set; } = "N64";
         public bool BuildLuaFolder { get; set; }
+        public bool BuildLuaRomMixin { get; set; }
         public string BuildEnvironment { get; set; } = "WSL";
         public string LastBuildEnvironment { get; set; } = string.Empty;
         public string LastBuildPlatform { get; set; } = string.Empty;

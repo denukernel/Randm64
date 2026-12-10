@@ -8,7 +8,7 @@ internal static class LuaModBuild
 {
     private const string StartMarker = "# BEGIN Randm64 compiled Lua target";
     private const string EndMarker = "# END Randm64 compiled Lua target";
-    private const string Rule = """
+    private static readonly string RamRule = """
         # BEGIN Randm64 compiled Lua target
         ifeq ($(MAKECMDGOALS),randm64-lua-build)
         ifeq ($(strip $(ELF)),)
@@ -19,11 +19,27 @@ internal static class LuaModBuild
         endif
         .PHONY: randm64-lua-build
         randm64-lua-build: $(ELF)
-        	@python3 "$${RANDM64_LUA_STAGER:?Set RANDM64_LUA_STAGER}" --elf "$(ELF)" --sequences "$(or $(SOUND_BIN_DIR),$(BUILD_DIR)/sound)/sequences.bin" --reference "baserom.$(VERSION).z64" --output "$(BUILD_DIR)/mods"
+        @python3 "$${RANDM64_LUA_STAGER:?Set RANDM64_LUA_STAGER}" --elf "$(ELF)" --sequences "$(or $(SOUND_BIN_DIR),$(BUILD_DIR)/sound)/sequences.bin" --reference "baserom.$(VERSION).z64" --output "build/lua"
         endif
         # END Randm64 compiled Lua target
-        """;
+        """.Replace("@python3", "\t@python3", StringComparison.Ordinal);
+    private static readonly string MixinRule = """
+        # BEGIN Randm64 ROM mixin target
+        ifeq ($(MAKECMDGOALS),randm64-rom-mixin)
+        ifeq ($(strip $(ROM)),)
+        $(error This repository does not define an N64 ROM target)
+        endif
+        ifneq ($(filter $(BUILD_DIR)/%.z64,$(ROM)),$(ROM))
+        $(error ROM mixin builds require a .z64 ROM target inside BUILD_DIR)
+        endif
+        .PHONY: randm64-rom-mixin
+        randm64-rom-mixin: $(ROM)
+        @python3 "$${RANDM64_LUA_STAGER:?Set RANDM64_LUA_STAGER}" --rom "$(ROM)" --reference "baserom.$(VERSION).z64" --output "build/lua"
+        endif
+        # END Randm64 ROM mixin target
+        """.Replace("@python3", "\t@python3", StringComparison.Ordinal);
     public const string OutputPrefix = "Randm64 Lua folder: ";
+    public const string PackageDirectory = "build/lua";
 
     public static bool IsSupported(RepositoryBuildProfile profile) =>
         profile.SupportsN64 && profile.Versions.Contains("us") && profile.Has("ELF") && profile.Has("BUILD_DIR");
@@ -31,7 +47,7 @@ internal static class LuaModBuild
     public static void Validate(RepositoryBuildProfile profile, AppSettings settings)
     {
         if (settings.BuildTargetPlatform != "N64" || settings.BuildVersion != "us")
-            throw new InvalidOperationException("Lua Folder (RAM) requires the SM64 US N64 configuration.");
+            throw new InvalidOperationException("Lua folder builds require the SM64 US N64 configuration.");
         if (!IsSupported(profile))
             throw new InvalidOperationException("The selected Makefile must define an N64 ELF and BUILD_DIR for Lua builds.");
     }
@@ -40,9 +56,9 @@ internal static class LuaModBuild
     {
         string signature = BuildConfigurationState.Signature(profile, settings);
         string key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(signature)))[..12].ToLowerInvariant();
-        const string parent = "build/lua";
+        const string parent = "build/randm64-lua-cache";
         string directory = parent + "/" + settings.BuildVersion + "-" + key;
-        foreach (string relative in new[] { "build", parent, directory, directory + "/mods" })
+        foreach (string relative in new[] { "build", parent, directory, PackageDirectory })
         {
             string path = Path.Combine(profile.Root, relative);
             if (Directory.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
@@ -57,8 +73,11 @@ internal static class LuaModBuild
         string tools = Path.Combine(AppContext.BaseDirectory, "Tools", "LuaMod");
         string stager = Path.Combine(tools, "stage.py");
         if (!File.Exists(stager)) throw new FileNotFoundException("The Lua mod stager is missing from the application installation.", stager);
+        string mixinPacker = Path.Combine(tools, "rom_mixin.py");
+        if (!File.Exists(mixinPacker))
+            throw new FileNotFoundException("The ROM mixin packer is missing from the Randm64 installation.", mixinPacker);
         string m64Runtime = Path.Combine(tools, "m64_runtime.lua");
-        if (!File.Exists(m64Runtime))
+        if (!settings.BuildLuaRomMixin && !File.Exists(m64Runtime))
             throw new FileNotFoundException("The Lua M64 loader is missing from this Randm64 installation.", m64Runtime);
         var repository = BuildProcessFactory.WslLocation(root);
         var location = BuildProcessFactory.WslLocation(stager);
@@ -68,16 +87,23 @@ internal static class LuaModBuild
         return "RANDM64_LUA_STAGER=" + BuildCommandFactory.Quote(location.Path) + " "
             + BuildCommandFactory.CreateMakeArguments(profile, settings)
             + (profile.Has("COMPARE") ? " COMPARE=0" : "")
-            + " BUILD_DIR=" + BuildCommandFactory.Quote(directory) + " randm64-lua-build";
+            + " BUILD_DIR=" + BuildCommandFactory.Quote(directory)
+            + (settings.BuildLuaRomMixin ? " randm64-rom-mixin" : " randm64-lua-build");
     }
 
-    public static string FindOutput(string root, string directory, string? output)
+    public static string FindOutput(string root, string? output, bool romMixin)
     {
         if (output == null) throw new IOException("The Lua build did not report an output folder.");
-        string outputRoot = Path.GetFullPath(Path.Combine(root, directory, "mods"));
+        string outputRoot = Path.GetFullPath(Path.Combine(root, PackageDirectory));
         string folder = Path.GetFullPath(Path.Combine(root, output));
-        if (!string.Equals(Path.GetDirectoryName(folder), outputRoot, StringComparison.OrdinalIgnoreCase)
-            || !File.Exists(Path.Combine(folder, "entry.lua"))
+        if (!string.Equals(folder, outputRoot, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("The Lua build reported an unexpected output folder.");
+        if (romMixin)
+        {
+            if (!File.Exists(Path.Combine(folder, "mixin.lua")))
+                throw new IOException("The Lua build output is missing its generated ROM mixin.");
+        }
+        else if (!File.Exists(Path.Combine(folder, "entry.lua"))
             || !File.Exists(Path.Combine(folder, "actor.lua"))
             || !File.Exists(Path.Combine(folder, "randm64_build", "sections.lua"))
             || !File.Exists(Path.Combine(folder, "randm64_build", "runtime.lua"))
@@ -91,16 +117,27 @@ internal static class LuaModBuild
         string path = Path.Combine(root, "Makefile");
         byte[] original = File.ReadAllBytes(path);
         string source = Encoding.UTF8.GetString(original).Replace("\r\n", "\n");
-        string rule = Rule.Replace("\r\n", "\n");
+        string ramRule = RamRule.Replace("\r\n", "\n");
+        string rule = ramRule + "\n\n" + MixinRule.Replace("\r\n", "\n");
         if (source.Contains(rule, StringComparison.Ordinal)) return;
         string newline = original.AsSpan().IndexOf("\r\n"u8) >= 0 ? "\r\n" : "\n";
         const string musicOptions = " --sequences \"$(or $(SOUND_BIN_DIR),$(BUILD_DIR)/sound)/sequences.bin\" --reference \"baserom.$(VERSION).z64\"";
         const string oldInputs = " \"$${RANDM64_LUA_FOLDER:?Set RANDM64_LUA_FOLDER}\" \"$${RANDM64_LUA_ENTRY:?Set RANDM64_LUA_ENTRY}\"";
-        string previousRule = rule.Replace(musicOptions, "", StringComparison.Ordinal)
+        string nestedRule = ramRule.Replace("--output \"build/lua\"", "--output \"$(BUILD_DIR)/mods\"", StringComparison.Ordinal);
+        string previousRule = nestedRule.Replace(musicOptions, "", StringComparison.Ordinal)
             .Replace(" --elf ", oldInputs + " --elf ", StringComparison.Ordinal);
-        byte[] previousBytes = Encoding.UTF8.GetBytes(previousRule.Replace("\n", newline));
-        int previousOffset = original.AsSpan().IndexOf(previousBytes);
-        if (previousOffset < 0 && (source.Contains(StartMarker, StringComparison.Ordinal)
+        byte[] previousBytes = [];
+        int previousOffset = -1;
+        foreach (string candidate in new[] { ramRule, nestedRule, previousRule })
+        {
+            previousBytes = Encoding.UTF8.GetBytes(candidate.Replace("\n", newline));
+            previousOffset = original.AsSpan().IndexOf(previousBytes);
+            if (previousOffset >= 0) break;
+        }
+        if (source.Contains("# BEGIN Randm64 ROM mixin target", StringComparison.Ordinal)
+            || source.Contains("# END Randm64 ROM mixin target", StringComparison.Ordinal)
+            || source.Contains("randm64-rom-mixin:", StringComparison.Ordinal)
+            || previousOffset < 0 && (source.Contains(StartMarker, StringComparison.Ordinal)
             || source.Contains(EndMarker, StringComparison.Ordinal) || source.Contains("randm64-lua-build:", StringComparison.Ordinal)))
             throw new InvalidOperationException("The Makefile already contains a different Randm64 Lua target.");
 

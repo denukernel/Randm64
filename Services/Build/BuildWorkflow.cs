@@ -34,7 +34,8 @@ internal sealed class BuildWorkflow
         try
         {
             if (_settings == null) throw new InvalidOperationException("No settings provided for building.");
-            bool luaBuild = _settings.BuildLuaFolder;
+            bool romMixin = _settings.BuildLuaRomMixin;
+            bool luaBuild = _settings.BuildLuaFolder || romMixin;
             var profile = RepositoryBuildProfile.Load(_projectRoot);
             string? error = profile.Validate(_settings);
             if (error != null) throw new InvalidOperationException(error);
@@ -47,10 +48,15 @@ internal sealed class BuildWorkflow
                 profile = RepositoryBuildProfile.Load(_projectRoot);
                 luaDirectory = LuaModBuild.BuildDirectory(profile, _settings);
             }
-            string artifact = luaDirectory == null ? profile.ArtifactPath(_settings) : Path.Combine(profile.Root, luaDirectory, "mods");
+            string artifact = luaBuild
+                ? Path.Combine(profile.Root, LuaModBuild.PackageDirectory)
+                : profile.ArtifactPath(_settings);
             bool pc = _settings.BuildTargetPlatform == "PC";
-            _report(new BuildProgress(Title: "BUILDING " + profile.Name, Status: "Preparing build..."));
+            string title = romMixin ? "BUILDING ROM MIXIN" : luaBuild ? "BUILDING LUA MOD" : "BUILDING " + profile.Name;
+            _report(new BuildProgress(Title: title, Status: "Preparing build..."));
             ReportLog($"> Repository: {profile.Name}\n> Output: {artifact}\n");
+            if (romMixin) ReportLog("> Rebuilding the cartridge in the Lua cache to generate the ROM delta.\n");
+            else if (luaBuild) ReportLog("> Linking the SM64 US N64 ELF for the Lua mod.\n");
 
             if (pc) await new PcPortPatcher(_projectRoot, ReportLog).PatchPcPortFilesAsync();
             bool wsl = !pc || _settings.BuildEnvironment != "MSYS2";
@@ -84,17 +90,25 @@ internal sealed class BuildWorkflow
                 command = "(" + requirements + ") || { echo 'Required build tools are missing. Install make, python3 and the repository toolchain in the selected environment.' >&2; exit 127; }; " + command;
             }
             ReportLog($"> Preparation: {total.Elapsed.TotalMilliseconds:F0} ms\n> Running: {command}\n");
-            _report(new BuildProgress(Status: "Building..."));
+            _report(new BuildProgress(Status: romMixin ? "Building ROM mixin..." : luaBuild ? "Building Lua mod..." : "Building..."));
             var make = Stopwatch.StartNew();
             var startInfo = BuildProcessFactory.Create(_projectRoot, _settings, command);
             string? luaOutput = null;
             void ReportMake(string text)
             {
-                ReportLog(text);
-                if (luaDirectory == null) return;
-                foreach (string line in text.Split('\n'))
+                if (!luaBuild)
+                {
+                    ReportLog(text);
+                    return;
+                }
+                foreach (string line in text.TrimEnd('\r', '\n').Split('\n'))
+                {
+                    // The stock Makefile prints this while parsing even for an ELF-only goal.
+                    if (!romMixin && line.Trim() == "Building ROM...") continue;
+                    ReportLog(line.TrimEnd('\r') + "\n");
                     if (line.StartsWith(LuaModBuild.OutputPrefix, StringComparison.Ordinal))
                         luaOutput = line[LuaModBuild.OutputPrefix.Length..].TrimEnd('\r');
+                }
             }
             int exitCode = _runProcess != null ? await _runProcess(startInfo, ReportMake) : await RunProcessAsync(startInfo, command, ReportMake);
             ReportLog($"> Make: {make.Elapsed.TotalMilliseconds:F0} ms\n");
@@ -105,9 +119,20 @@ internal sealed class BuildWorkflow
             }
             if (luaDirectory != null)
             {
-                string mod = LuaModBuild.FindOutput(profile.Root, luaDirectory, luaOutput);
-                ReportLog($"> Lua mod folder: {mod}\n> Entry in KernelN64: entry.lua (actor.lua opens the same entry)\n"
-                    + "> Open the vanilla or compatible extended US ROM and use Lua Scripting > Add Mod Folder.\n");
+                string mod = LuaModBuild.FindOutput(profile.Root, luaOutput, romMixin);
+                ReportLog($"> Lua mod folder: {mod}\n");
+                if (romMixin)
+                {
+                    ReportLog("> Open the exact base ROM in KernelN64, add this mod folder, and select mixin.lua.\n"
+                        + "> Run / Restart Selected stages the cartridge and cold boots the rebuilt game.\n");
+                }
+                else
+                {
+                    ReportLog("> In KernelN64, open the vanilla or compatible extended US ROM and use Tools > Lua Scripting > Add Mod Folder.\n"
+                        + "> Select this folder, choose actor.lua (preselected) or entry.lua, then use Run / Restart Selected.\n");
+                    if (File.Exists(Path.Combine(mod, "mixin.lua")))
+                        ReportLog("> Select mixin.lua as the entry to run the project's ROM mixin against its supported base ROM.\n");
+                }
             }
             else
             {
